@@ -7,6 +7,7 @@ import 'package:provider/provider.dart';
 import '../../config/api_config.dart';
 import '../../providers/auth_provider.dart';
 import '../enrollment/enrollment_screen.dart';
+import 'payment_receipt_screen.dart';
 
 class AppointmentScreen extends StatefulWidget {
   const AppointmentScreen({super.key});
@@ -585,6 +586,13 @@ class _AppointmentScreenState extends State<AppointmentScreen> {
         automaticallyImplyLeading: false,
         foregroundColor: Colors.white,
         actions: [
+          IconButton(
+            tooltip: 'Payment receipts',
+            onPressed: () => Navigator.of(context).push(
+              MaterialPageRoute(builder: (_) => const PaymentReceiptScreen()),
+            ),
+            icon: const Icon(Icons.receipt_long_outlined),
+          ),
           IconButton(
             tooltip: 'Refresh',
             onPressed: _isLoading ? null : _loadAppointments,

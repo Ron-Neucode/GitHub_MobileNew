@@ -1,17 +1,22 @@
-# onlium_mobile
+# Onlium Mobile
 
-A new Flutter project.
+Flutter portal for student and instructor accounts. Administrator accounts are
+directed to the web portal.
 
-## Getting Started
+## API setup
 
-This project is a starting point for a Flutter application.
+The app selects localhost for web/desktop and the Android emulator host for
+Android. Override the API origin for a physical device or another environment:
 
-A few resources to get you started if this is your first Flutter project:
+```powershell
+flutter run --dart-define=ONLIUM_API_BASE_URL=https://<api-host>:7164
+```
 
-- [Learn Flutter](https://docs.flutter.dev/get-started/learn-flutter)
-- [Write your first Flutter app](https://docs.flutter.dev/get-started/codelab)
-- [Flutter learning resources](https://docs.flutter.dev/reference/learning-resources)
+This client connects to the existing API at
+`C:\Users\Ehron\source\repos\Onlium.API\Onlium.API\Onlium.API`. The mobile app
+does not install or modify API database schema. Use the API's configured
+development URL (`https://localhost:7164`) on desktop; set
+`ONLIUM_API_BASE_URL` when using a physical device or another environment.
 
-For help getting started with Flutter development, view the
-[online documentation](https://docs.flutter.dev/), which offers tutorials,
-samples, guidance on mobile development, and a full API reference.
+Administrator and moderator workflows remain web-only. The mobile app supports
+student and instructor roles.

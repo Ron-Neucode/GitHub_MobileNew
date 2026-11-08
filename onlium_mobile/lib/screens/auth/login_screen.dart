@@ -2,7 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../../providers/auth_provider.dart';
-import '../dashboard/dashboard_screen.dart';
+import 'auth_gate.dart';
 import 'forgot_password_screen.dart';
 import 'register_screen.dart';
 
@@ -71,9 +71,9 @@ class _LoginScreenState extends State<LoginScreen> {
         ),
       );
 
-      Navigator.of(context).pushReplacement(
-        MaterialPageRoute(builder: (_) => const DashboardScreen()),
-      );
+      Navigator.of(
+        context,
+      ).pushReplacement(MaterialPageRoute(builder: (_) => const AuthGate()));
     } else {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(

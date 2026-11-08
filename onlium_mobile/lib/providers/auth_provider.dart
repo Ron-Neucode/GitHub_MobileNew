@@ -6,7 +6,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../config/api_config.dart';
 
 class AuthProvider extends ChangeNotifier {
-  static const String _baseUrl = ApiConfig.baseUrl;
+  static final String _baseUrl = ApiConfig.baseUrl;
   String? _token;
   String? _email;
   String? _fullName;
@@ -187,6 +187,94 @@ class AuthProvider extends ChangeNotifier {
     }
   }
 
+  Future<bool> sendRegistrationOtp({
+    required String email,
+    required String firstName,
+    required String lastName,
+    required String password,
+  }) async {
+    _isLoading = true;
+    _errorMessage = null;
+    notifyListeners();
+    try {
+      final response = await http.post(
+        Uri.parse('$_baseUrl/api/Auth/send-otp'),
+        headers: {
+          'Content-Type': 'application/json',
+          'Accept': 'application/json',
+        },
+        body: jsonEncode({
+          'email': email.trim(),
+          'registrationData': {
+            'firstName': firstName.trim(),
+            'lastName': lastName.trim(),
+            'password': password,
+            'accountType': 'Student',
+          },
+        }),
+      );
+      if (response.statusCode >= 200 && response.statusCode < 300) {
+        _isLoading = false;
+        notifyListeners();
+        return true;
+      }
+      _errorMessage = _decodeErrorMessage(
+        response,
+        'Could not send verification code.',
+      );
+    } catch (error) {
+      _errorMessage = 'Could not send verification code: $error';
+    }
+    _isLoading = false;
+    notifyListeners();
+    return false;
+  }
+
+  Future<bool> verifyRegistrationOtp({
+    required String email,
+    required String otp,
+  }) async {
+    _isLoading = true;
+    _errorMessage = null;
+    notifyListeners();
+    try {
+      final response = await http.post(
+        Uri.parse('$_baseUrl/api/Auth/verify-otp'),
+        headers: {
+          'Content-Type': 'application/json',
+          'Accept': 'application/json',
+        },
+        body: jsonEncode({'email': email.trim(), 'otp': otp.trim()}),
+      );
+      if (response.statusCode >= 200 && response.statusCode < 300) {
+        _isLoading = false;
+        notifyListeners();
+        return true;
+      }
+      _errorMessage = _decodeErrorMessage(
+        response,
+        'The verification code is invalid or expired.',
+      );
+    } catch (error) {
+      _errorMessage = 'Could not verify the account: $error';
+    }
+    _isLoading = false;
+    notifyListeners();
+    return false;
+  }
+
+  String _decodeErrorMessage(http.Response response, String fallback) {
+    try {
+      final decoded = jsonDecode(response.body);
+      if (decoded is Map<String, dynamic>) {
+        return decoded['message']?.toString() ?? fallback;
+      }
+    } on FormatException {
+      return '$fallback Status: ${response.statusCode}.';
+    }
+    return '$fallback Status: ${response.statusCode}.';
+  }
+
   Future<bool> login(String email, String password) async {
     _isLoading = true;
     _errorMessage = null;
@@ -198,10 +286,7 @@ class AuthProvider extends ChangeNotifier {
       final response = await http.post(
         uri,
         headers: {'Content-Type': 'application/json', 'Accept': '*/*'},
-        body: jsonEncode({
-  'email': email.trim(),
-  'password': password,
-}),
+        body: jsonEncode({'email': email.trim(), 'password': password}),
       );
 
       if (response.statusCode == 200) {
@@ -238,6 +323,67 @@ class AuthProvider extends ChangeNotifier {
     } catch (e) {
       _errorMessage = 'Login failed: $e';
       _isLoading = false;
+      notifyListeners();
+      return false;
+    }
+  }
+
+  Future<bool> refreshProfile() async {
+    if (_token == null || _token!.isEmpty) {
+      _errorMessage = 'You are not logged in.';
+      notifyListeners();
+      return false;
+    }
+
+    try {
+      final response = await http.get(
+        Uri.parse('$_baseUrl/api/StudentProfiles/me'),
+        headers: {
+          'Accept': 'application/json',
+          'Authorization': 'Bearer $_token',
+        },
+      );
+      if (response.statusCode != 200) {
+        _errorMessage = _decodeErrorMessage(
+          response,
+          'Could not load your profile.',
+        );
+        notifyListeners();
+        return false;
+      }
+
+      final data = jsonDecode(response.body);
+      if (data is! Map<String, dynamic>) {
+        throw const FormatException('The server returned an invalid profile.');
+      }
+      _firstName = data['firstName']?.toString() ?? _firstName;
+      _lastName = data['lastName']?.toString() ?? _lastName;
+      _phoneNumber = data['phoneNumber']?.toString() ?? _phoneNumber;
+      _address = data['address']?.toString() ?? _address;
+      final birthDate = data['birthDate']?.toString();
+      if (birthDate != null) _birthDate = DateTime.tryParse(birthDate);
+      final name = [
+        _firstName,
+        _lastName,
+      ].where((part) => part != null && part.trim().isNotEmpty).join(' ');
+      if (name.isNotEmpty) _fullName = name;
+
+      final prefs = await SharedPreferences.getInstance();
+      if (_firstName != null) await prefs.setString('firstName', _firstName!);
+      if (_lastName != null) await prefs.setString('lastName', _lastName!);
+      if (_phoneNumber != null) {
+        await prefs.setString('phoneNumber', _phoneNumber!);
+      }
+      if (_address != null) await prefs.setString('address', _address!);
+      if (_birthDate != null) {
+        await prefs.setString('birthDate', _birthDate!.toIso8601String());
+      }
+      if (name.isNotEmpty) await prefs.setString('fullName', name);
+      _errorMessage = null;
+      notifyListeners();
+      return true;
+    } catch (error) {
+      _errorMessage = 'Could not load your profile: $error';
       notifyListeners();
       return false;
     }

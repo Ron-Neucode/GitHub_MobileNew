@@ -6,11 +6,14 @@ import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
 import 'package:provider/provider.dart';
 
+import '../../config/api_config.dart';
 import '../../models/enrollment.dart';
 import '../../providers/auth_provider.dart';
 
 class ContinuingEnrollment extends StatefulWidget {
-  const ContinuingEnrollment({super.key});
+  final Map<String, dynamic>? existingDraft;
+
+  const ContinuingEnrollment({super.key, this.existingDraft});
 
   @override
   State<ContinuingEnrollment> createState() => _ContinuingEnrollmentState();
@@ -28,6 +31,7 @@ class _ContinuingEnrollmentState extends State<ContinuingEnrollment> {
   String? _clearanceFileName;
 
   bool _isLoading = false;
+  String? _savedDraftId;
 
   final List<String> _availableYears = const [
     'First Year',
@@ -45,6 +49,33 @@ class _ContinuingEnrollmentState extends State<ContinuingEnrollment> {
   ];
 
   @override
+  void initState() {
+    super.initState();
+    final draft = widget.existingDraft;
+    if (draft == null) return;
+    _savedDraftId = draft['id']?.toString();
+    final yearLevel = int.tryParse(draft['yearLevel']?.toString() ?? '');
+    if (yearLevel != null &&
+        yearLevel >= 1 &&
+        yearLevel <= _availableYears.length) {
+      _selectedYear = _availableYears[yearLevel - 1];
+    }
+    final programCode = draft['programCode']?.toString() ?? '';
+    _selectedProgram = _availablePrograms.cast<String?>().firstWhere(
+      (program) => program?.contains('($programCode)') ?? false,
+      orElse: () => null,
+    );
+    _selectedGender = draft['gender']?.toString();
+    _preferredSchedule = switch (draft['preferredSchedule']
+        ?.toString()
+        .toLowerCase()) {
+      'afternoon' => Schedule.afternoon,
+      'evening' => Schedule.evening,
+      _ => Schedule.morning,
+    };
+  }
+
+  @override
   Widget build(BuildContext context) {
     return SingleChildScrollView(
       padding: const EdgeInsets.all(16.0),
@@ -53,6 +84,18 @@ class _ContinuingEnrollmentState extends State<ContinuingEnrollment> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
+            if (widget.existingDraft != null) ...[
+              const Card(
+                color: Color(0xFFFFF7ED),
+                child: Padding(
+                  padding: EdgeInsets.all(12),
+                  child: Text(
+                    'This saved draft is read-only because the API does not provide an application-edit endpoint. Re-upload your clearance, then submit it.',
+                  ),
+                ),
+              ),
+              const SizedBox(height: 12),
+            ],
             _buildSectionTitle('Check Personal Information'),
             const SizedBox(height: 16),
             _buildPersonalInfoCheck(),
@@ -68,29 +111,39 @@ class _ContinuingEnrollmentState extends State<ContinuingEnrollment> {
             _buildProgramYearSection(),
             const SizedBox(height: 32),
 
-            _isLoading
-                ? const Center(child: CircularProgressIndicator())
-                : SizedBox(
-                    width: double.infinity,
-                    child: ElevatedButton(
-                      onPressed: _submitEnrollment,
-                      style: ElevatedButton.styleFrom(
-                        backgroundColor: Colors.blue[700],
-                        foregroundColor: Colors.white,
-                        padding: const EdgeInsets.symmetric(vertical: 16),
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(12),
-                        ),
-                      ),
-                      child: const Text(
-                        'Submit Enrollment',
-                        style: TextStyle(
-                          fontSize: 18,
-                          fontWeight: FontWeight.bold,
-                        ),
-                      ),
+            if (_isLoading)
+              const Center(child: CircularProgressIndicator())
+            else ...[
+              if (widget.existingDraft == null && _savedDraftId == null) ...[
+                SizedBox(
+                  width: double.infinity,
+                  child: OutlinedButton.icon(
+                    onPressed: () => _submitEnrollment(saveDraft: true),
+                    icon: const Icon(Icons.save_outlined),
+                    label: const Text('Save Draft'),
+                  ),
+                ),
+                const SizedBox(height: 8),
+              ],
+              SizedBox(
+                width: double.infinity,
+                child: ElevatedButton(
+                  onPressed: _submitEnrollment,
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: Colors.blue[700],
+                    foregroundColor: Colors.white,
+                    padding: const EdgeInsets.symmetric(vertical: 16),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(12),
                     ),
                   ),
+                  child: const Text(
+                    'Submit Enrollment',
+                    style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
+                  ),
+                ),
+              ),
+            ],
           ],
         ),
       ),
@@ -281,11 +334,13 @@ class _ContinuingEnrollmentState extends State<ContinuingEnrollment> {
             items: _availableYears.map((year) {
               return DropdownMenuItem<String>(value: year, child: Text(year));
             }).toList(),
-            onChanged: (value) {
-              setState(() {
-                _selectedYear = value;
-              });
-            },
+            onChanged: widget.existingDraft != null
+                ? null
+                : (value) {
+                    setState(() {
+                      _selectedYear = value;
+                    });
+                  },
             validator: (value) {
               if (value == null || value.isEmpty) {
                 return 'Please select your year';
@@ -310,11 +365,13 @@ class _ContinuingEnrollmentState extends State<ContinuingEnrollment> {
                 child: Text(program, overflow: TextOverflow.ellipsis),
               );
             }).toList(),
-            onChanged: (value) {
-              setState(() {
-                _selectedProgram = value;
-              });
-            },
+            onChanged: widget.existingDraft != null
+                ? null
+                : (value) {
+                    setState(() {
+                      _selectedProgram = value;
+                    });
+                  },
             validator: (value) {
               if (value == null || value.isEmpty) {
                 return 'Please select a program';
@@ -339,11 +396,13 @@ class _ContinuingEnrollmentState extends State<ContinuingEnrollment> {
                 child: Text(_getScheduleDisplay(schedule)),
               );
             }).toList(),
-            onChanged: (value) {
-              setState(() {
-                _preferredSchedule = value!;
-              });
-            },
+            onChanged: widget.existingDraft != null
+                ? null
+                : (value) {
+                    setState(() {
+                      _preferredSchedule = value!;
+                    });
+                  },
           ),
         ],
       ),
@@ -372,11 +431,9 @@ class _ContinuingEnrollmentState extends State<ContinuingEnrollment> {
     required Uint8List bytes,
     required String fileName,
   }) async {
-    const baseUrl = 'https://localhost:7164';
-
     final request = http.MultipartRequest(
       'POST',
-      Uri.parse('$baseUrl/api/Requirements/upload/$applicationId'),
+      Uri.parse('${ApiConfig.baseUrl}/api/Requirements/upload/$applicationId'),
     );
 
     request.headers['Authorization'] = 'Bearer $token';
@@ -397,10 +454,10 @@ class _ContinuingEnrollmentState extends State<ContinuingEnrollment> {
     }
   }
 
-  Future<void> _submitEnrollment() async {
+  Future<void> _submitEnrollment({bool saveDraft = false}) async {
     if (!(_formKey.currentState?.validate() ?? false)) return;
 
-    if (_clearanceBytes == null) {
+    if (!saveDraft && _clearanceBytes == null) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
           content: Text('Please upload your clearance'),
@@ -423,11 +480,20 @@ class _ContinuingEnrollmentState extends State<ContinuingEnrollment> {
       return;
     }
 
-    if ((authProvider.firstName ?? '').trim().isEmpty ||
-        (authProvider.lastName ?? '').trim().isEmpty ||
-        (authProvider.phoneNumber ?? '').trim().isEmpty ||
-        (authProvider.address ?? '').trim().isEmpty ||
-        authProvider.birthDate == null) {
+    final draft = widget.existingDraft;
+    final firstName = draft?['firstName']?.toString() ?? authProvider.firstName;
+    final lastName = draft?['lastName']?.toString() ?? authProvider.lastName;
+    final phoneNumber =
+        draft?['phoneNumber']?.toString() ?? authProvider.phoneNumber;
+    final address = draft?['address']?.toString() ?? authProvider.address;
+    final birthDate =
+        DateTime.tryParse(draft?['birthDate']?.toString() ?? '') ??
+        authProvider.birthDate;
+    if ((firstName ?? '').trim().isEmpty ||
+        (lastName ?? '').trim().isEmpty ||
+        (phoneNumber ?? '').trim().isEmpty ||
+        (address ?? '').trim().isEmpty ||
+        birthDate == null) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
           content: Text(
@@ -444,65 +510,80 @@ class _ContinuingEnrollmentState extends State<ContinuingEnrollment> {
     });
 
     try {
-      const baseUrl = 'https://localhost:7164';
+      var applicationId =
+          _savedDraftId ?? widget.existingDraft?['id']?.toString();
+      if (applicationId == null || applicationId.isEmpty) {
+        final createResponse = await http.post(
+          Uri.parse('${ApiConfig.baseUrl}/api/Applications'),
+          headers: {
+            'Content-Type': 'application/json',
+            'Accept': '*/*',
+            'Authorization': 'Bearer $token',
+          },
+          body: jsonEncode({
+            'studentType': 'Continuing',
+            'programCode': _programToCode(_selectedProgram!),
+            'yearLevel': _yearToLevel(_selectedYear!),
+            'semester': 1,
+            'preferredSchedule': _scheduleToApi(_preferredSchedule),
+            'firstName': firstName!.trim(),
+            'lastName': lastName!.trim(),
+            'phoneNumber': phoneNumber!.trim(),
+            'address': address!.trim(),
+            'birthDate': birthDate.toIso8601String(),
+            'gender': _selectedGender,
+            'guardianFirstName': null,
+            'guardianLastName': null,
+            'guardianRelationship': null,
+            'guardianContactNumber': null,
+            'guardianAddress': null,
+          }),
+        );
 
-      final createResponse = await http.post(
-        Uri.parse('$baseUrl/api/Applications'),
-        headers: {
-          'Content-Type': 'application/json',
-          'Accept': '*/*',
-          'Authorization': 'Bearer $token',
-        },
-        body: jsonEncode({
-          'studentType': 'Continuing',
-          'programCode': _programToCode(_selectedProgram!),
-          'yearLevel': _yearToLevel(_selectedYear!),
-          'semester': 1,
-          'preferredSchedule': _scheduleToApi(_preferredSchedule),
-          'firstName': authProvider.firstName!.trim(),
-          'lastName': authProvider.lastName!.trim(),
-          'phoneNumber': authProvider.phoneNumber!.trim(),
-          'address': authProvider.address!.trim(),
-          'birthDate': authProvider.birthDate!.toIso8601String(),
-          'gender': _selectedGender,
-          'guardianFirstName': null,
-          'guardianLastName': null,
-          'guardianRelationship': null,
-          'guardianContactNumber': null,
-          'guardianAddress': null,
-        }),
-      );
+        if (createResponse.statusCode == 401) {
+          await authProvider.logout();
 
-      if (createResponse.statusCode == 401) {
-        await authProvider.logout();
+          if (!mounted) return;
 
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(
+              content: Text('Session expired. Please log in again.'),
+              backgroundColor: Colors.red,
+            ),
+          );
+          return;
+        }
+
+        if (createResponse.statusCode != 200 &&
+            createResponse.statusCode != 201) {
+          throw Exception(
+            'Create application failed. '
+            'Status: ${createResponse.statusCode}\n${createResponse.body}',
+          );
+        }
+
+        final createdData =
+            jsonDecode(createResponse.body) as Map<String, dynamic>;
+        applicationId =
+            createdData['id']?.toString() ??
+            createdData['applicationId']?.toString();
+
+        if (applicationId == null || applicationId.isEmpty) {
+          throw Exception('Application ID was not returned by the API.');
+        }
+        _savedDraftId = applicationId;
+      }
+
+      if (saveDraft) {
         if (!mounted) return;
-
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('Session expired. Please log in again.'),
-            backgroundColor: Colors.red,
-          ),
+          const SnackBar(content: Text('Enrollment draft saved.')),
         );
         return;
       }
 
-      if (createResponse.statusCode != 200 &&
-          createResponse.statusCode != 201) {
-        throw Exception(
-          'Create application failed. '
-          'Status: ${createResponse.statusCode}\n${createResponse.body}',
-        );
-      }
-
-      final createdData =
-          jsonDecode(createResponse.body) as Map<String, dynamic>;
-      final applicationId =
-          createdData['id']?.toString() ??
-          createdData['applicationId']?.toString();
-
-      if (applicationId == null || applicationId.isEmpty) {
-        throw Exception('Application ID was not returned by the API.');
+      if (_clearanceBytes == null) {
+        throw Exception('Upload your clearance to continue this saved draft.');
       }
 
       await _uploadRequirementFile(
@@ -514,7 +595,9 @@ class _ContinuingEnrollmentState extends State<ContinuingEnrollment> {
       );
 
       final submitResponse = await http.post(
-        Uri.parse('$baseUrl/api/Applications/$applicationId/submit'),
+        Uri.parse(
+          '${ApiConfig.baseUrl}/api/Applications/$applicationId/submit',
+        ),
         headers: {'Accept': '*/*', 'Authorization': 'Bearer $token'},
       );
 

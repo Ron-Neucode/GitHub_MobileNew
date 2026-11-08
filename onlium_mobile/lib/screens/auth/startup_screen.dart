@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'instructor_invitation_screen.dart';
 import 'login_screen.dart';
 import 'register_screen.dart';
 
@@ -136,6 +137,21 @@ class StartupScreen extends StatelessWidget {
                                 ),
                               ),
                               child: const Text('Create an Account'),
+                            ),
+                            const SizedBox(height: 8),
+                            TextButton(
+                              onPressed: () {
+                                Navigator.of(context).push(
+                                  MaterialPageRoute(
+                                    builder: (_) =>
+                                        const InstructorInvitationScreen(),
+                                  ),
+                                );
+                              },
+                              style: TextButton.styleFrom(
+                                foregroundColor: Colors.white,
+                              ),
+                              child: const Text('Accept Instructor Invitation'),
                             ),
                           ],
                         ),

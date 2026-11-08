@@ -18,9 +18,11 @@ class _RegisterScreenState extends State<RegisterScreen> {
   final _emailController = TextEditingController();
   final _passwordController = TextEditingController();
   final _confirmPasswordController = TextEditingController();
+  final _otpController = TextEditingController();
 
   bool _obscurePassword = true;
   bool _obscureConfirmPassword = true;
+  bool _otpRequested = false;
 
   @override
   void dispose() {
@@ -29,6 +31,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
     _emailController.dispose();
     _passwordController.dispose();
     _confirmPasswordController.dispose();
+    _otpController.dispose();
     super.dispose();
   }
 
@@ -52,34 +55,65 @@ class _RegisterScreenState extends State<RegisterScreen> {
   }
 
   Future<void> _register() async {
+    if (_otpRequested) {
+      await _verifyOtp();
+      return;
+    }
     if (!_formKey.currentState!.validate()) return;
 
     final authProvider = context.read<AuthProvider>();
 
-    final success = await authProvider.register(
-      _emailController.text.trim(),
-      _passwordController.text.trim(),
-      _firstNameController.text.trim(),
-      _lastNameController.text.trim(),
+    final success = await authProvider.sendRegistrationOtp(
+      email: _emailController.text.trim(),
+      password: _passwordController.text,
+      firstName: _firstNameController.text.trim(),
+      lastName: _lastNameController.text.trim(),
     );
 
     if (!mounted) return;
 
     if (success) {
+      setState(() => _otpRequested = true);
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Registration successful! Please login.'),
-          backgroundColor: Colors.green,
-        ),
-      );
-
-      Navigator.of(context).pushReplacement(
-        MaterialPageRoute(builder: (context) => const LoginScreen()),
+        const SnackBar(content: Text('Verification code sent to your email.')),
       );
     } else {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(authProvider.errorMessage ?? 'Registration failed'),
+          backgroundColor: Colors.red,
+        ),
+      );
+    }
+  }
+
+  Future<void> _verifyOtp() async {
+    if (_otpController.text.trim().isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Enter the verification code.')),
+      );
+      return;
+    }
+    final authProvider = context.read<AuthProvider>();
+    final success = await authProvider.verifyRegistrationOtp(
+      email: _emailController.text.trim(),
+      otp: _otpController.text.trim(),
+    );
+    if (!mounted) return;
+    if (success) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Registration successful! Please sign in.'),
+          backgroundColor: Colors.green,
+        ),
+      );
+      Navigator.of(
+        context,
+      ).pushReplacement(MaterialPageRoute(builder: (_) => const LoginScreen()));
+    } else {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(authProvider.errorMessage ?? 'Verification failed.'),
           backgroundColor: Colors.red,
         ),
       );
@@ -202,6 +236,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
                                 Expanded(
                                   child: TextFormField(
                                     controller: _firstNameController,
+                                    enabled: !_otpRequested,
                                     decoration: _inputDecoration(
                                       label: 'First Name',
                                       icon: Icons.person,
@@ -219,6 +254,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
                                 Expanded(
                                   child: TextFormField(
                                     controller: _lastNameController,
+                                    enabled: !_otpRequested,
                                     decoration: _inputDecoration(
                                       label: 'Last Name',
                                       icon: Icons.person,
@@ -237,6 +273,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
                             const SizedBox(height: 18),
                             TextFormField(
                               controller: _emailController,
+                              enabled: !_otpRequested,
                               keyboardType: TextInputType.emailAddress,
                               decoration: _inputDecoration(
                                 label: 'Email',
@@ -261,6 +298,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
                             const SizedBox(height: 18),
                             TextFormField(
                               controller: _passwordController,
+                              enabled: !_otpRequested,
                               obscureText: _obscurePassword,
                               decoration: _inputDecoration(
                                 label: 'Password',
@@ -291,6 +329,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
                             const SizedBox(height: 18),
                             TextFormField(
                               controller: _confirmPasswordController,
+                              enabled: !_otpRequested,
                               obscureText: _obscureConfirmPassword,
                               decoration: _inputDecoration(
                                 label: 'Confirm Password',
@@ -319,6 +358,28 @@ class _RegisterScreenState extends State<RegisterScreen> {
                                 return null;
                               },
                             ),
+                            if (_otpRequested) ...[
+                              const SizedBox(height: 18),
+                              TextFormField(
+                                controller: _otpController,
+                                keyboardType: TextInputType.number,
+                                textInputAction: TextInputAction.done,
+                                decoration: _inputDecoration(
+                                  label: 'Email verification code',
+                                  icon: Icons.verified_user_outlined,
+                                ),
+                                validator: (value) =>
+                                    value == null || value.trim().isEmpty
+                                    ? 'Enter the verification code'
+                                    : null,
+                              ),
+                              const SizedBox(height: 8),
+                              const Text(
+                                'Check your email and enter the code to finish creating your student account.',
+                                textAlign: TextAlign.center,
+                                style: TextStyle(color: Colors.white),
+                              ),
+                            ],
                             const SizedBox(height: 26),
                             Consumer<AuthProvider>(
                               builder: (context, authProvider, child) {
@@ -342,9 +403,11 @@ class _RegisterScreenState extends State<RegisterScreen> {
                                         borderRadius: BorderRadius.circular(14),
                                       ),
                                     ),
-                                    child: const Text(
-                                      'Register',
-                                      style: TextStyle(
+                                    child: Text(
+                                      _otpRequested
+                                          ? 'Verify and Create Account'
+                                          : 'Send Verification Code',
+                                      style: const TextStyle(
                                         fontSize: 18,
                                         fontWeight: FontWeight.bold,
                                       ),

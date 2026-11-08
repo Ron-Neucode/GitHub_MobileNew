@@ -5,6 +5,7 @@ import 'package:http/http.dart' as http;
 import 'package:provider/provider.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../../config/api_config.dart';
 import '../../providers/auth_provider.dart';
 
 class ResourceScreen extends StatefulWidget {
@@ -15,8 +16,6 @@ class ResourceScreen extends StatefulWidget {
 }
 
 class _ResourceScreenState extends State<ResourceScreen> {
-  static const String _baseUrl = 'https://localhost:7164';
-
   bool _isLoading = true;
   bool _isForbidden = false;
   String? _errorMessage;
@@ -49,7 +48,7 @@ class _ResourceScreenState extends State<ResourceScreen> {
       }
 
       final response = await http.get(
-        Uri.parse('$_baseUrl/api/Resources'),
+        Uri.parse('${ApiConfig.baseUrl}/api/Resources'),
         headers: {
           'Accept': 'application/json',
           'Authorization': 'Bearer $token',

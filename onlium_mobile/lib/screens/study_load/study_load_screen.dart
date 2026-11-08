@@ -14,470 +14,280 @@ class StudyLoadScreen extends StatefulWidget {
   State<StudyLoadScreen> createState() => _StudyLoadScreenState();
 }
 
-class _StudyLoadScreenState extends State<StudyLoadScreen> {
-  final _formKey = GlobalKey<FormState>();
+class _StudyLoadScreenState extends State<StudyLoadScreen>
+    with SingleTickerProviderStateMixin {
+  static const _programs = ['BSIT', 'BSCS', 'BSBA', 'BSA', 'BSHM'];
+  static const _yearLevels = [1, 2, 3, 4];
+  static const _semesters = [1, 2, 3];
 
-  final List<String> _programs = ['BSIT', 'BSCS', 'BSBA', 'BSA', 'BSHM'];
-
-  final List<Map<String, dynamic>> _yearLevels = [
-    {'label': '1st Year', 'value': 1},
-    {'label': '2nd Year', 'value': 2},
-    {'label': '3rd Year', 'value': 3},
-    {'label': '4th Year', 'value': 4},
-  ];
-
-  final List<Map<String, dynamic>> _semesters = [
-    {'label': '1st Semester', 'value': 1},
-    {'label': '2nd Semester', 'value': 2},
-    {'label': 'Summer', 'value': 3},
-  ];
-
+  late final TabController _tabController;
+  bool _isLoadingMyStudyLoad = true;
+  bool _isLoadingPreview = false;
+  bool _hasRequestedPreview = false;
+  bool _requiresSignIn = false;
+  String? _myStudyLoadError;
+  String? _previewError;
   String? _currentProgramCode;
+  String? _sectionCode;
   int? _currentYearLevel;
   int? _currentSemester;
-
   String _previewProgram = 'BSIT';
   int _previewYearLevel = 1;
   int _previewSemester = 1;
-
-  bool _isLoadingMyStudyLoad = true;
-  bool _isLoadingPreview = false;
-  bool _isSaving = false;
-
-  String? _myStudyLoadError;
-  String? _previewError;
-
   List<Map<String, dynamic>> _mySubjects = [];
   List<Map<String, dynamic>> _previewSubjects = [];
-  Map<String, dynamic>? _currentSubmission;
-
-  final Map<String, TextEditingController> _sectionControllers = {};
-  final Map<String, TextEditingController> _professorControllers = {};
-  final Map<String, TextEditingController> _daysControllers = {};
-  final Map<String, TextEditingController> _startTimeControllers = {};
-  final Map<String, TextEditingController> _endTimeControllers = {};
-  final Map<String, TextEditingController> _roomControllers = {};
 
   @override
   void initState() {
     super.initState();
-
+    _tabController = TabController(length: 2, vsync: this)
+      ..addListener(_onTabChanged);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _loadMyStudyLoad();
-      _loadCurriculumPreview();
     });
   }
 
   @override
   void dispose() {
-    _disposeControllers();
+    _tabController
+      ..removeListener(_onTabChanged)
+      ..dispose();
     super.dispose();
   }
 
-  void _disposeControllers() {
-    for (final controller in [
-      ..._sectionControllers.values,
-      ..._professorControllers.values,
-      ..._daysControllers.values,
-      ..._startTimeControllers.values,
-      ..._endTimeControllers.values,
-      ..._roomControllers.values,
-    ]) {
-      controller.dispose();
+  void _onTabChanged() {
+    if (_tabController.index == 1 &&
+        !_tabController.indexIsChanging &&
+        !_hasRequestedPreview) {
+      _loadCurriculumPreview();
     }
-
-    _sectionControllers.clear();
-    _professorControllers.clear();
-    _daysControllers.clear();
-    _startTimeControllers.clear();
-    _endTimeControllers.clear();
-    _roomControllers.clear();
   }
 
-  Map<String, String>? _authHeaders() {
+  Uri _uri(String path, [Map<String, String>? query]) {
+    final uri = Uri.parse('${ApiConfig.baseUrl}/api/$path');
+    return query == null ? uri : uri.replace(queryParameters: query);
+  }
+
+  Map<String, String>? _headers() {
     final token = context.read<AuthProvider>().token;
-
-    if (token == null || token.isEmpty) {
-      return null;
-    }
-
+    if (token == null || token.isEmpty) return null;
     return {'Accept': 'application/json', 'Authorization': 'Bearer $token'};
-  }
-
-  Map<String, String>? _jsonAuthHeaders() {
-    final token = context.read<AuthProvider>().token;
-
-    if (token == null || token.isEmpty) {
-      return null;
-    }
-
-    return {
-      'Accept': 'application/json',
-      'Content-Type': 'application/json',
-      'Authorization': 'Bearer $token',
-    };
-  }
-
-  String get _currentStatus =>
-      _currentSubmission?['status']?.toString() ?? 'Not Submitted';
-
-  String get _normalizedStatus =>
-      _currentStatus.trim().replaceAll(' ', '').toLowerCase();
-
-  bool get _isLocked =>
-      _normalizedStatus == 'pendingreview' || _normalizedStatus == 'approved';
-
-  bool get _canEdit =>
-      !_isLocked &&
-      !_isSaving &&
-      !_isLoadingMyStudyLoad &&
-      _mySubjects.isNotEmpty;
-
-  double _toDouble(dynamic value) {
-    if (value == null) return 0;
-    if (value is num) return value.toDouble();
-    return double.tryParse(value.toString()) ?? 0;
-  }
-
-  int? _toInt(dynamic value) {
-    if (value == null) return null;
-    if (value is int) return value;
-    return int.tryParse(value.toString());
-  }
-
-  double get _myTotalUnits {
-    return _mySubjects.fold<double>(
-      0,
-      (sum, item) => sum + _toDouble(item['totalUnits']),
-    );
-  }
-
-  double get _previewTotalUnits {
-    return _previewSubjects.fold<double>(
-      0,
-      (sum, item) => sum + _toDouble(item['totalUnits']),
-    );
   }
 
   Future<void> _loadMyStudyLoad() async {
     if (!mounted) return;
-
     setState(() {
       _isLoadingMyStudyLoad = true;
       _myStudyLoadError = null;
+      _requiresSignIn = false;
     });
 
     try {
-      final headers = _authHeaders();
-
+      final headers = _headers();
       if (headers == null) {
-        if (!mounted) return;
-
-        setState(() {
-          _myStudyLoadError = 'Your session has expired. Please log in again.';
-          _isLoadingMyStudyLoad = false;
-        });
+        _setStudyLoadError(
+          'Please sign in first before viewing your study load.',
+        );
         return;
       }
 
-      final currentTermResponse = await http.get(
-        Uri.parse(
-          '${ApiConfig.baseUrl}/api/StudentStudyLoadSchedules/current-term',
-        ),
+      final termResponse = await http.get(
+        _uri('StudentStudyLoadSchedules/current-term'),
         headers: headers,
       );
-
-      if (currentTermResponse.statusCode != 200) {
-        if (!mounted) return;
-
-        setState(() {
-          _mySubjects = [];
-          _currentSubmission = null;
-          _myStudyLoadError =
-              _extractMessage(currentTermResponse.body) ??
-              'Unable to load your current enrolled term. Status: ${currentTermResponse.statusCode}.';
-          _isLoadingMyStudyLoad = false;
-        });
+      if (termResponse.statusCode != 200) {
+        _setStudyLoadError(
+          _responseMessage(termResponse) ??
+              'Unable to load your current enrolled term. Status: ${termResponse.statusCode}.',
+          requiresSignIn: termResponse.statusCode == 401,
+        );
         return;
       }
 
-      final currentTerm = Map<String, dynamic>.from(
-        jsonDecode(currentTermResponse.body) as Map,
-      );
-
-      final programCode = currentTerm['programCode']?.toString().toUpperCase();
-      final yearLevel = _toInt(currentTerm['yearLevel']);
-      final semester = _toInt(currentTerm['semester']);
-
+      final decodedTerm = jsonDecode(termResponse.body);
+      if (decodedTerm is! Map) {
+        throw const FormatException(
+          'Invalid current term data returned by the server.',
+        );
+      }
+      final term = Map<String, dynamic>.from(decodedTerm);
+      final programCode = term['programCode']?.toString().toUpperCase();
+      final yearLevel = _toInt(term['yearLevel']);
+      final semester = _toInt(term['semester']);
       if (programCode == null || yearLevel == null || semester == null) {
-        if (!mounted) return;
-
-        setState(() {
-          _myStudyLoadError =
-              'Invalid current term data returned by the server.';
-          _isLoadingMyStudyLoad = false;
-        });
-        return;
+        throw const FormatException(
+          'Invalid current term data returned by the server.',
+        );
       }
-
-      final officialUri =
-          Uri.parse(
-            '${ApiConfig.baseUrl}/api/StudentStudyLoadSchedules/official',
-          ).replace(
-            queryParameters: {
-              'programCode': programCode,
-              'yearLevel': yearLevel.toString(),
-              'semester': semester.toString(),
-            },
-          );
-
-      final officialResponse = await http.get(officialUri, headers: headers);
-
-      if (officialResponse.statusCode != 200) {
-        if (!mounted) return;
-
-        setState(() {
-          _mySubjects = [];
-          _currentSubmission = null;
-          _myStudyLoadError =
-              _extractMessage(officialResponse.body) ??
-              'Failed to load your official study load. Status: ${officialResponse.statusCode}.';
-          _isLoadingMyStudyLoad = false;
-        });
-        return;
-      }
-
-      final mineResponse = await http.get(
-        Uri.parse('${ApiConfig.baseUrl}/api/StudentStudyLoadSchedules/mine'),
-        headers: headers,
-      );
-
-      if (mineResponse.statusCode != 200) {
-        if (!mounted) return;
-
-        setState(() {
-          _mySubjects = [];
-          _currentSubmission = null;
-          _myStudyLoadError =
-              _extractMessage(mineResponse.body) ??
-              'Failed to load your submitted schedule. Status: ${mineResponse.statusCode}.';
-          _isLoadingMyStudyLoad = false;
-        });
-        return;
-      }
-
-      final officialSubjects = _decodeList(officialResponse.body);
-      final mySchedules = _decodeList(mineResponse.body);
-
-      final matchingSubmission = _findCurrentSubmission(
-        schedules: mySchedules,
-        programCode: programCode,
-        yearLevel: yearLevel,
-        semester: semester,
-      );
-
-      _prepareControllers(
-        subjects: officialSubjects,
-        submission: matchingSubmission,
-      );
 
       if (!mounted) return;
-
       setState(() {
         _currentProgramCode = programCode;
         _currentYearLevel = yearLevel;
         _currentSemester = semester;
-        _mySubjects = officialSubjects;
-        _currentSubmission = matchingSubmission;
+        _sectionCode = term['sectionCode']?.toString();
+      });
+
+      final officialResponse = await http.get(
+        _uri('StudentStudyLoadSchedules/official', {
+          'programCode': programCode,
+          'yearLevel': yearLevel.toString(),
+          'semester': semester.toString(),
+        }),
+        headers: headers,
+      );
+      if (officialResponse.statusCode != 200) {
+        _setStudyLoadError(
+          _responseMessage(officialResponse) ??
+              'Failed to load your official study load. Status: ${officialResponse.statusCode}.',
+          requiresSignIn: officialResponse.statusCode == 401,
+        );
+        return;
+      }
+
+      final subjects = _decodeList(officialResponse.body);
+      if (!mounted) return;
+      setState(() {
+        _mySubjects = subjects;
         _myStudyLoadError = null;
         _isLoadingMyStudyLoad = false;
       });
-    } catch (e) {
-      if (!mounted) return;
-
-      setState(() {
-        _myStudyLoadError = 'Error loading your study load: $e';
-        _isLoadingMyStudyLoad = false;
-      });
+    } on FormatException catch (error) {
+      _setStudyLoadError(error.message);
+    } catch (error) {
+      _setStudyLoadError('Error loading your study load: $error');
     }
   }
 
   Future<void> _loadCurriculumPreview() async {
     if (!mounted) return;
-
     setState(() {
+      _hasRequestedPreview = true;
       _isLoadingPreview = true;
       _previewError = null;
+      _requiresSignIn = false;
     });
 
     try {
-      final headers = _authHeaders();
-
+      final headers = _headers();
       if (headers == null) {
-        if (!mounted) return;
-
-        setState(() {
-          _previewSubjects = [];
-          _previewError = 'Your session has expired. Please log in again.';
-          _isLoadingPreview = false;
-        });
+        _setPreviewError('Your session has expired. Please log in again.');
         return;
       }
 
-      final uri = Uri.parse('${ApiConfig.baseUrl}/api/StudyLoads').replace(
-        queryParameters: {
+      final response = await http.get(
+        _uri('StudyLoads', {
           'programCode': _previewProgram,
           'yearLevel': _previewYearLevel.toString(),
           'semester': _previewSemester.toString(),
-        },
+        }),
+        headers: headers,
       );
-
-      final response = await http.get(uri, headers: headers);
-
-      if (!mounted) return;
-
-      if (response.statusCode == 200) {
-        setState(() {
-          _previewSubjects = _decodeList(response.body);
-          _previewError = null;
-          _isLoadingPreview = false;
-        });
+      if (response.statusCode != 200) {
+        _setPreviewError(
+          _responseMessage(response) ??
+              'Failed to load curriculum preview. Status: ${response.statusCode}.',
+          requiresSignIn: response.statusCode == 401,
+        );
         return;
       }
 
-      setState(() {
-        _previewSubjects = [];
-        _previewError =
-            _extractMessage(response.body) ??
-            'Failed to load curriculum preview. Status: ${response.statusCode}.';
-        _isLoadingPreview = false;
-      });
-    } catch (e) {
+      final subjects = _decodeList(response.body);
       if (!mounted) return;
-
       setState(() {
-        _previewSubjects = [];
-        _previewError = 'Error loading curriculum preview: $e';
+        _previewSubjects = subjects;
+        _previewError = null;
         _isLoadingPreview = false;
       });
+    } on FormatException catch (error) {
+      _setPreviewError(error.message);
+    } catch (error) {
+      _setPreviewError('Error loading curriculum preview: $error');
     }
+  }
+
+  void _setStudyLoadError(String message, {bool requiresSignIn = false}) {
+    if (!mounted) return;
+    setState(() {
+      _mySubjects = [];
+      _myStudyLoadError = message;
+      _requiresSignIn = requiresSignIn;
+      _isLoadingMyStudyLoad = false;
+    });
+  }
+
+  void _setPreviewError(String message, {bool requiresSignIn = false}) {
+    if (!mounted) return;
+    setState(() {
+      _previewSubjects = [];
+      _previewError = message;
+      _requiresSignIn = requiresSignIn;
+      _isLoadingPreview = false;
+    });
+  }
+
+  String? _responseMessage(http.Response response) {
+    try {
+      final decoded = jsonDecode(response.body);
+      if (decoded is Map) return decoded['message']?.toString();
+    } on FormatException {
+      return null;
+    }
+    return null;
   }
 
   List<Map<String, dynamic>> _decodeList(String body) {
     final decoded = jsonDecode(body);
-
     if (decoded is! List) {
-      return [];
+      throw const FormatException('The server returned an invalid study load.');
     }
-
-    return decoded.map((e) => Map<String, dynamic>.from(e as Map)).toList();
-  }
-
-  Map<String, dynamic>? _findCurrentSubmission({
-    required List<Map<String, dynamic>> schedules,
-    required String programCode,
-    required int yearLevel,
-    required int semester,
-  }) {
-    final matches = schedules.where((schedule) {
-      final scheduleProgram = schedule['programCode']?.toString().toUpperCase();
-      final scheduleYear = _toInt(schedule['yearLevel']);
-      final scheduleSemester = _toInt(schedule['semester']);
-
-      return scheduleProgram == programCode.toUpperCase() &&
-          scheduleYear == yearLevel &&
-          scheduleSemester == semester;
+    return decoded.map((item) {
+      if (item is! Map) {
+        throw const FormatException(
+          'The server returned an invalid study load.',
+        );
+      }
+      return Map<String, dynamic>.from(item);
     }).toList();
-
-    if (matches.isEmpty) return null;
-
-    matches.sort((a, b) {
-      final aDate =
-          DateTime.tryParse(
-            a['submittedAt']?.toString() ?? a['createdAt']?.toString() ?? '',
-          ) ??
-          DateTime.fromMillisecondsSinceEpoch(0);
-
-      final bDate =
-          DateTime.tryParse(
-            b['submittedAt']?.toString() ?? b['createdAt']?.toString() ?? '',
-          ) ??
-          DateTime.fromMillisecondsSinceEpoch(0);
-
-      return bDate.compareTo(aDate);
-    });
-
-    return matches.first;
   }
 
-  void _prepareControllers({
-    required List<Map<String, dynamic>> subjects,
-    required Map<String, dynamic>? submission,
-  }) {
-    _disposeControllers();
-
-    final submittedItems = <String, Map<String, dynamic>>{};
-    final rawItems = submission?['items'];
-
-    if (rawItems is List) {
-      for (final item in rawItems) {
-        final map = Map<String, dynamic>.from(item as Map);
-        final studyLoadId = map['studyLoadId']?.toString();
-
-        if (studyLoadId != null && studyLoadId.isNotEmpty) {
-          submittedItems[studyLoadId] = map;
-        }
-      }
-    }
-
-    for (final subject in subjects) {
-      final id = subject['id']?.toString() ?? '';
-      final submitted = submittedItems[id];
-
-      _sectionControllers[id] = TextEditingController(
-        text: submitted?['section']?.toString() ?? '',
-      );
-      _professorControllers[id] = TextEditingController(
-        text: submitted?['professorName']?.toString() ?? '',
-      );
-      _daysControllers[id] = TextEditingController(
-        text: submitted?['days']?.toString() ?? '',
-      );
-      _startTimeControllers[id] = TextEditingController(
-        text: submitted?['startTime']?.toString() ?? '',
-      );
-      _endTimeControllers[id] = TextEditingController(
-        text: submitted?['endTime']?.toString() ?? '',
-      );
-      _roomControllers[id] = TextEditingController(
-        text: submitted?['room']?.toString() ?? '',
-      );
-    }
+  int? _toInt(dynamic value) {
+    if (value is int) return value;
+    return int.tryParse(value?.toString() ?? '');
   }
 
-  TextEditingController _controllerOf(
-    Map<String, TextEditingController> store,
-    String id,
-  ) {
-    return store.putIfAbsent(id, () => TextEditingController());
+  double _toDouble(dynamic value) {
+    if (value is num) return value.toDouble();
+    return double.tryParse(value?.toString() ?? '') ?? 0;
   }
 
-  String? _extractMessage(String body) {
-    try {
-      final decoded = jsonDecode(body);
-
-      if (decoded is Map<String, dynamic>) {
-        return decoded['message']?.toString();
-      }
-
-      return null;
-    } catch (_) {
-      return null;
-    }
+  double _unitsFor(Map<String, dynamic> subject) {
+    final total = subject['totalUnits'];
+    if (total != null) return _toDouble(total);
+    return _toDouble(subject['lecUnits']) + _toDouble(subject['labUnits']);
   }
 
-  String _yearLabel(int? yearLevel) {
-    switch (yearLevel) {
+  double _totalUnits(List<Map<String, dynamic>> subjects) =>
+      subjects.fold(0, (total, subject) => total + _unitsFor(subject));
+
+  bool _hasValue(dynamic value) =>
+      value != null && value.toString().trim().isNotEmpty;
+
+  bool get _allSchedulesPublished =>
+      _hasValue(_sectionCode) &&
+      _mySubjects.isNotEmpty &&
+      _mySubjects.every(
+        (subject) =>
+            _hasValue(subject['section']) &&
+            _hasValue(subject['professorName']) &&
+            _hasValue(subject['days']) &&
+            _hasValue(subject['startTime']) &&
+            _hasValue(subject['endTime']) &&
+            _hasValue(subject['room']),
+      );
+
+  String _yearLabel(int? year) {
+    switch (year) {
       case 1:
         return '1st Year';
       case 2:
@@ -487,7 +297,7 @@ class _StudyLoadScreenState extends State<StudyLoadScreen> {
       case 4:
         return '4th Year';
       default:
-        return 'Year ${yearLevel ?? '-'}';
+        return '${year ?? '-'}th Year';
     }
   }
 
@@ -504,460 +314,144 @@ class _StudyLoadScreenState extends State<StudyLoadScreen> {
     }
   }
 
-  String? _requiredValidator(String? value, String fieldName) {
-    if (value == null || value.trim().isEmpty) {
-      return '$fieldName is required.';
-    }
-
-    return null;
+  String _formatTime(dynamic value) {
+    final time = value?.toString() ?? '';
+    return time.length > 5 ? time.substring(0, 5) : time;
   }
 
-  String? _timeValidator(String? value, String fieldName) {
-    final required = _requiredValidator(value, fieldName);
-    if (required != null) return required;
-
-    final time = value!.trim();
-    final regex = RegExp(r'^([01]\d|2[0-3]):[0-5]\d$');
-
-    if (!regex.hasMatch(time)) {
-      return 'Use 24-hour format, e.g. 08:00 or 13:30.';
-    }
-
-    return null;
+  Future<void> _signInAgain() async {
+    await context.read<AuthProvider>().logout();
   }
 
-  int? _parseTime(String value) {
-    final parts = value.split(':');
+  BoxDecoration _cardDecoration() => BoxDecoration(
+    color: Colors.white,
+    borderRadius: BorderRadius.circular(14),
+    boxShadow: [
+      BoxShadow(
+        color: Colors.black.withValues(alpha: 0.08),
+        blurRadius: 8,
+        offset: const Offset(0, 4),
+      ),
+    ],
+  );
 
-    if (parts.length != 2) return null;
-
-    final hour = int.tryParse(parts[0]);
-    final minute = int.tryParse(parts[1]);
-
-    if (hour == null || minute == null) return null;
-
-    return hour * 60 + minute;
-  }
-
-  bool _validateTimeOrder() {
-    for (final subject in _mySubjects) {
-      final id = subject['id']?.toString() ?? '';
-      final code = subject['subjectCode']?.toString() ?? 'Subject';
-
-      final start = _startTimeControllers[id]?.text.trim() ?? '';
-      final end = _endTimeControllers[id]?.text.trim() ?? '';
-
-      final startTime = _parseTime(start);
-      final endTime = _parseTime(end);
-
-      if (startTime == null || endTime == null) {
-        continue;
-      }
-
-      if (endTime <= startTime) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(
-              '$code: End time must be later than start time. Use 24-hour format, for example 11:00 to 13:30.',
-            ),
-            backgroundColor: Colors.red,
-          ),
-        );
-        return false;
-      }
-    }
-
-    return true;
-  }
-
-  TimeOfDay? _timeOfDayFromText(String value) {
-    final parts = value.split(':');
-
-    if (parts.length != 2) return null;
-
-    final hour = int.tryParse(parts[0]);
-    final minute = int.tryParse(parts[1]);
-
-    if (hour == null || minute == null) return null;
-    if (hour < 0 || hour > 23 || minute < 0 || minute > 59) return null;
-
-    return TimeOfDay(hour: hour, minute: minute);
-  }
-
-  Future<void> _pickTime(TextEditingController controller) async {
-    final initial = _timeOfDayFromText(controller.text) ?? TimeOfDay.now();
-
-    final picked = await showTimePicker(context: context, initialTime: initial);
-
-    if (picked == null) return;
-
-    controller.text =
-        '${picked.hour.toString().padLeft(2, '0')}:${picked.minute.toString().padLeft(2, '0')}';
-  }
-
-  List<Map<String, dynamic>> _buildScheduleItemsPayload() {
-    return _mySubjects.map((subject) {
-      final id = subject['id']?.toString() ?? '';
-
-      return {
-        'studyLoadId': id,
-        'section': _sectionControllers[id]?.text.trim() ?? '',
-        'professorName': _professorControllers[id]?.text.trim() ?? '',
-        'days': _daysControllers[id]?.text.trim() ?? '',
-        'startTime': _startTimeControllers[id]?.text.trim() ?? '',
-        'endTime': _endTimeControllers[id]?.text.trim() ?? '',
-        'room': _roomControllers[id]?.text.trim(),
-      };
-    }).toList();
-  }
-
-  Future<void> _saveDraft() async {
-    await _sendSchedule(endpoint: 'save-draft');
-  }
-
-  Future<void> _submitForValidation() async {
-    await _sendSchedule(endpoint: 'submit');
-  }
-
-  Future<void> _sendSchedule({required String endpoint}) async {
-    if (_currentProgramCode == null ||
-        _currentYearLevel == null ||
-        _currentSemester == null) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Current enrolled term is not loaded yet.'),
-          backgroundColor: Colors.red,
+  Widget _buildStudentCard(AuthProvider authProvider) => Container(
+    padding: const EdgeInsets.all(16),
+    decoration: _cardDecoration(),
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          'Student: ${authProvider.fullName?.trim().isNotEmpty == true ? authProvider.fullName : 'Student'}',
+          style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
         ),
-      );
-      return;
-    }
-
-    if (_mySubjects.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('No subjects available to submit.'),
-          backgroundColor: Colors.red,
-        ),
-      );
-      return;
-    }
-
-    if (!_formKey.currentState!.validate()) {
-      return;
-    }
-
-    if (!_validateTimeOrder()) {
-      return;
-    }
-
-    setState(() {
-      _isSaving = true;
-      _myStudyLoadError = null;
-    });
-
-    try {
-      final headers = _jsonAuthHeaders();
-
-      if (headers == null) {
-        if (!mounted) return;
-
-        setState(() {
-          _myStudyLoadError = 'Your session has expired. Please log in again.';
-          _isSaving = false;
-        });
-        return;
-      }
-
-      final response = await http.post(
-        Uri.parse(
-          '${ApiConfig.baseUrl}/api/StudentStudyLoadSchedules/$endpoint',
-        ),
-        headers: headers,
-        body: jsonEncode({
-          'programCode': _currentProgramCode,
-          'yearLevel': _currentYearLevel,
-          'semester': _currentSemester,
-          'items': _buildScheduleItemsPayload(),
-        }),
-      );
-
-      if (!mounted) return;
-
-      final message = _extractMessage(response.body);
-
-      if (response.statusCode == 200 || response.statusCode == 201) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(
-              message ??
-                  (endpoint == 'submit'
-                      ? 'Study load schedule submitted for validation.'
-                      : 'Study load schedule draft saved.'),
-            ),
-            backgroundColor: Colors.green,
-          ),
-        );
-
-        await _loadMyStudyLoad();
-
-        if (!mounted) return;
-
-        setState(() {
-          _isSaving = false;
-        });
-
-        return;
-      }
-
-      setState(() {
-        _myStudyLoadError =
-            message ??
-            'Failed to ${endpoint == 'submit' ? 'submit' : 'save'} schedule. Status: ${response.statusCode}.';
-        _isSaving = false;
-      });
-
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(_myStudyLoadError!),
-          backgroundColor: Colors.red,
-        ),
-      );
-    } catch (e) {
-      if (!mounted) return;
-
-      setState(() {
-        _myStudyLoadError = 'Error saving schedule: $e';
-        _isSaving = false;
-      });
-    }
-  }
-
-  String _displayStatus(String status) {
-    switch (status.trim().replaceAll(' ', '').toLowerCase()) {
-      case 'draft':
-        return 'Draft';
-      case 'pendingreview':
-        return 'Pending Review';
-      case 'approved':
-        return 'Approved';
-      case 'rejected':
-        return 'Rejected';
-      case 'notsubmitted':
-        return 'Not Submitted';
-      default:
-        return status;
-    }
-  }
-
-  Color _statusColor(String status) {
-    switch (status.trim().replaceAll(' ', '').toLowerCase()) {
-      case 'draft':
-        return Colors.blue;
-      case 'pendingreview':
-        return Colors.orange;
-      case 'approved':
-        return Colors.green;
-      case 'rejected':
-        return Colors.red;
-      default:
-        return Colors.grey;
-    }
-  }
-
-  BoxDecoration _cardDecoration() {
-    return BoxDecoration(
-      color: Colors.white,
-      borderRadius: BorderRadius.circular(14),
-      boxShadow: [
-        BoxShadow(
-          color: Colors.black.withOpacity(0.08),
-          blurRadius: 8,
-          offset: const Offset(0, 4),
+        const SizedBox(height: 8),
+        Text(
+          'Email: ${authProvider.email?.trim().isNotEmpty == true ? authProvider.email : 'Not available'}',
+          style: const TextStyle(fontSize: 14, color: Color(0xFF475569)),
         ),
       ],
-    );
-  }
+    ),
+  );
 
-  Widget _buildNotSignedInView() {
-    return Center(
-      child: Padding(
-        padding: const EdgeInsets.all(24),
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            Icon(Icons.lock_outline, size: 80, color: Colors.orange[700]),
-            const SizedBox(height: 20),
-            Text(
-              'Sign In Required',
-              style: TextStyle(
-                fontSize: 24,
-                fontWeight: FontWeight.bold,
-                color: Colors.grey[800],
-              ),
-            ),
-            const SizedBox(height: 12),
-            Text(
-              'Please sign in first before viewing your study load.',
-              textAlign: TextAlign.center,
-              style: TextStyle(fontSize: 16, color: Colors.grey[600]),
-            ),
-          ],
+  Widget _buildCurrentTermCard() => Container(
+    padding: const EdgeInsets.all(16),
+    decoration: _cardDecoration(),
+    child: Row(
+      children: [
+        CircleAvatar(
+          backgroundColor: Colors.blue[700],
+          child: const Icon(Icons.school, color: Colors.white),
         ),
-      ),
-    );
-  }
-
-  Widget _buildStudentCard(AuthProvider authProvider) {
-    return Container(
-      padding: const EdgeInsets.all(16),
-      decoration: _cardDecoration(),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(
-            'Student: ${authProvider.fullName ?? 'Unknown'}',
-            style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
-          ),
-          const SizedBox(height: 8),
-          Text(
-            'Email: ${authProvider.email ?? 'Not available'}',
-            style: const TextStyle(fontSize: 14),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildCurrentTermCard() {
-    return Container(
-      padding: const EdgeInsets.all(16),
-      decoration: _cardDecoration(),
-      child: Row(
-        children: [
-          CircleAvatar(
-            backgroundColor: Colors.blue[700],
-            child: const Icon(Icons.school, color: Colors.white),
-          ),
-          const SizedBox(width: 12),
-          Expanded(
-            child: _currentProgramCode == null
-                ? const Text(
-                    'Current enrolled term is not available.',
-                    style: TextStyle(
-                      fontWeight: FontWeight.bold,
-                      color: Colors.black87,
-                    ),
-                  )
-                : Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      const Text(
-                        'Current Enrolled Term',
-                        style: TextStyle(
-                          fontSize: 13,
-                          color: Colors.black54,
-                          fontWeight: FontWeight.w600,
-                        ),
-                      ),
-                      const SizedBox(height: 4),
-                      Text(
-                        '$_currentProgramCode • ${_yearLabel(_currentYearLevel)} • ${_semesterLabel(_currentSemester)}',
-                        style: const TextStyle(
-                          fontSize: 17,
-                          color: Color(0xFF1E4A8A),
-                          fontWeight: FontWeight.bold,
-                        ),
-                      ),
-                    ],
+        const SizedBox(width: 12),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text(
+                'Current Enrolled Term',
+                style: TextStyle(
+                  fontSize: 13,
+                  color: Color(0xFF64748B),
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+              const SizedBox(height: 4),
+              Text(
+                _currentProgramCode == null
+                    ? 'Current enrolled term is not available.'
+                    : '$_currentProgramCode • ${_yearLabel(_currentYearLevel)} • ${_semesterLabel(_currentSemester)}',
+                style: const TextStyle(
+                  fontSize: 16,
+                  color: Color(0xFF1E4A8A),
+                  fontWeight: FontWeight.bold,
+                ),
+              ),
+              if (_hasValue(_sectionCode)) ...[
+                const SizedBox(height: 4),
+                Text(
+                  'Assigned section: $_sectionCode',
+                  style: const TextStyle(
+                    color: Color(0xFF2563EB),
+                    fontSize: 14,
+                    fontWeight: FontWeight.bold,
                   ),
+                ),
+              ],
+            ],
           ),
-        ],
-      ),
-    );
-  }
+        ),
+      ],
+    ),
+  );
 
-  Widget _buildStatusCard() {
-    final status = _currentStatus;
-    final color = _statusColor(status);
-    final adminComment = _currentSubmission?['adminComment']?.toString();
-
-    String message;
-
-    switch (_normalizedStatus) {
-      case 'draft':
-        message =
-            'Your schedule is saved as draft. Submit it for admin validation when ready.';
-        break;
-      case 'pendingreview':
-        message = 'Your study load schedule is waiting for admin validation.';
-        break;
-      case 'approved':
-        message = 'Your study load schedule has been validated by the admin.';
-        break;
-      case 'rejected':
-        message =
-            'Your study load schedule was rejected. Please check the comment, revise, and resubmit.';
-        break;
-      default:
-        message =
-            'Fill in your schedule details below and submit them for admin validation.';
-    }
+  Widget _buildPublicationCard() {
+    final published = _allSchedulesPublished;
+    final color = published ? const Color(0xFF15803D) : const Color(0xFFC2410C);
+    final message = published
+        ? 'The Registrar has published the class schedule for all subjects in section $_sectionCode.'
+        : _currentProgramCode != null && !_hasValue(_sectionCode)
+        ? 'You are enrolled, but the system has not assigned your section yet. Contact the Registrar for assistance.'
+        : 'The Registrar has not published complete class schedule details for every subject in your section yet.';
 
     return Container(
       padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
-        color: color.withOpacity(0.08),
+        color: color.withValues(alpha: 0.07),
+        border: Border.all(color: color.withValues(alpha: 0.35)),
         borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: color.withOpacity(0.30)),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Row(
             children: [
-              CircleAvatar(
-                backgroundColor: color,
-                child: const Icon(Icons.fact_check, color: Colors.white),
+              Icon(
+                published ? Icons.check_circle : Icons.info_outline,
+                color: color,
               ),
-              const SizedBox(width: 12),
+              const SizedBox(width: 10),
               Expanded(
                 child: Text(
-                  'Schedule Status: ${_displayStatus(status)}',
+                  'Official Class Schedule: ${published ? 'Published' : 'Not Published'}',
                   style: TextStyle(
                     color: color,
-                    fontSize: 17,
+                    fontSize: 16,
                     fontWeight: FontWeight.bold,
                   ),
                 ),
               ),
             ],
           ),
-          const SizedBox(height: 12),
+          const SizedBox(height: 10),
           Text(
             message,
             style: const TextStyle(
-              color: Colors.black87,
+              color: Color(0xFF1E293B),
               fontSize: 14,
               height: 1.4,
             ),
           ),
-          if (_normalizedStatus == 'rejected' &&
-              adminComment != null &&
-              adminComment.trim().isNotEmpty) ...[
-            const SizedBox(height: 12),
-            Text(
-              'Admin Comment:',
-              style: TextStyle(
-                color: Colors.red[700],
-                fontWeight: FontWeight.bold,
-              ),
-            ),
-            const SizedBox(height: 4),
-            Text(
-              adminComment,
-              style: const TextStyle(color: Colors.black87, height: 1.4),
-            ),
-          ],
         ],
       ),
     );
@@ -966,79 +460,66 @@ class _StudyLoadScreenState extends State<StudyLoadScreen> {
   Widget _buildSummaryCard({
     required int subjects,
     required double totalUnits,
-  }) {
-    return Container(
-      padding: const EdgeInsets.all(16),
-      decoration: _cardDecoration(),
-      child: Row(
-        children: [
-          Expanded(
-            child: _buildSummaryItem(
-              title: 'Subjects',
-              value: subjects.toString(),
-              color: Colors.blue,
-              icon: Icons.menu_book,
-            ),
-          ),
-          const SizedBox(width: 12),
-          Expanded(
-            child: _buildSummaryItem(
-              title: 'Total Units',
-              value: totalUnits.toStringAsFixed(2),
-              color: Colors.green,
-              icon: Icons.calculate,
-            ),
-          ),
-        ],
+  }) => Row(
+    children: [
+      Expanded(
+        child: _buildSummaryItem(
+          label: 'Subjects',
+          value: '$subjects',
+          color: const Color(0xFF2563EB),
+          icon: Icons.menu_book,
+        ),
       ),
-    );
-  }
+      const SizedBox(width: 12),
+      Expanded(
+        child: _buildSummaryItem(
+          label: 'Total Units',
+          value: totalUnits.toStringAsFixed(2),
+          color: const Color(0xFF16A34A),
+          icon: Icons.calculate,
+        ),
+      ),
+    ],
+  );
 
   Widget _buildSummaryItem({
-    required String title,
+    required String label,
     required String value,
     required Color color,
     required IconData icon,
-  }) {
-    return Container(
-      padding: const EdgeInsets.all(14),
-      decoration: BoxDecoration(
-        color: color.withOpacity(0.08),
-        borderRadius: BorderRadius.circular(10),
-      ),
-      child: Column(
-        children: [
-          Icon(icon, color: color, size: 24),
-          const SizedBox(height: 8),
-          Text(
-            value,
-            style: TextStyle(
-              fontSize: 18,
-              fontWeight: FontWeight.bold,
-              color: color,
-            ),
+  }) => Container(
+    padding: const EdgeInsets.all(14),
+    decoration: BoxDecoration(
+      color: color.withValues(alpha: 0.08),
+      borderRadius: BorderRadius.circular(12),
+    ),
+    child: Column(
+      children: [
+        Icon(icon, color: color, size: 23),
+        const SizedBox(height: 7),
+        Text(
+          value,
+          style: TextStyle(
+            color: color,
+            fontSize: 19,
+            fontWeight: FontWeight.bold,
           ),
-          const SizedBox(height: 4),
-          Text(title, style: TextStyle(fontSize: 12, color: Colors.grey[700])),
-        ],
-      ),
-    );
-  }
+        ),
+        const SizedBox(height: 3),
+        Text(label, style: const TextStyle(fontSize: 12)),
+      ],
+    ),
+  );
 
-  Widget _buildSubjectScheduleCard(Map<String, dynamic> subject) {
-    final id = subject['id']?.toString() ?? '';
-    final subjectCode = subject['subjectCode']?.toString() ?? '-';
-    final subjectTitle = subject['subjectTitle']?.toString() ?? '-';
-    final lecUnits = _toDouble(subject['lecUnits']);
-    final labUnits = _toDouble(subject['labUnits']);
-    final totalUnits = _toDouble(subject['totalUnits']);
-
-    final sectionController = _controllerOf(_sectionControllers, id);
-    final professorController = _controllerOf(_professorControllers, id);
-    final daysController = _controllerOf(_daysControllers, id);
-    final startController = _controllerOf(_startTimeControllers, id);
-    final endController = _controllerOf(_endTimeControllers, id);
-    final roomController = _controllerOf(_roomControllers, id);
+  Widget _buildSubjectCard(
+    Map<String, dynamic> subject, {
+    required bool showSchedule,
+  }) {
+    final code = subject['subjectCode']?.toString() ?? '-';
+    final title = subject['subjectTitle']?.toString() ?? '-';
+    final lectureUnits = _toDouble(subject['lecUnits']);
+    final laboratoryUnits = _toDouble(subject['labUnits']);
+    final totalUnits = _unitsFor(subject);
 
     return Container(
       margin: const EdgeInsets.only(bottom: 12),
@@ -1047,600 +528,482 @@ class _StudyLoadScreenState extends State<StudyLoadScreen> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          _buildSubjectHeader(
-            subjectCode: subjectCode,
-            subjectTitle: subjectTitle,
-            totalUnits: totalUnits,
-          ),
-          const SizedBox(height: 12),
-          Text(
-            'Lecture Units: ${lecUnits.toStringAsFixed(2)} • Laboratory Units: ${labUnits.toStringAsFixed(2)}',
-            style: TextStyle(color: Colors.grey[700], fontSize: 13),
-          ),
-          const SizedBox(height: 16),
-          TextFormField(
-            controller: sectionController,
-            enabled: _canEdit,
-            decoration: const InputDecoration(
-              labelText: 'Section',
-              hintText: 'e.g. BSIT-22A',
-              border: OutlineInputBorder(),
-              prefixIcon: Icon(Icons.groups),
-            ),
-            validator: (value) => _requiredValidator(value, 'Section'),
-          ),
-          const SizedBox(height: 12),
-          TextFormField(
-            controller: professorController,
-            enabled: _canEdit,
-            decoration: const InputDecoration(
-              labelText: 'Professor Name',
-              hintText: 'e.g. Ms. Jovelyn Comaingking',
-              border: OutlineInputBorder(),
-              prefixIcon: Icon(Icons.person),
-            ),
-            validator: (value) => _requiredValidator(value, 'Professor name'),
-          ),
-          const SizedBox(height: 12),
-          TextFormField(
-            controller: daysController,
-            enabled: _canEdit,
-            decoration: const InputDecoration(
-              labelText: 'Days',
-              hintText: 'e.g. Tue/Fri or MWF',
-              border: OutlineInputBorder(),
-              prefixIcon: Icon(Icons.calendar_month),
-            ),
-            validator: (value) => _requiredValidator(value, 'Days'),
-          ),
-          const SizedBox(height: 12),
           Row(
             children: [
+              Container(
+                width: 38,
+                height: 38,
+                alignment: Alignment.center,
+                decoration: BoxDecoration(
+                  color: const Color(0xFFDBEAFE),
+                  borderRadius: BorderRadius.circular(8),
+                ),
+                child: const Icon(Icons.menu_book, color: Color(0xFF1D4ED8)),
+              ),
+              const SizedBox(width: 12),
               Expanded(
-                child: TextFormField(
-                  controller: startController,
-                  enabled: _canEdit,
-                  readOnly: true,
-                  decoration: InputDecoration(
-                    labelText: 'Start Time',
-                    hintText: '08:00',
-                    border: const OutlineInputBorder(),
-                    prefixIcon: const Icon(Icons.access_time),
-                    suffixIcon: IconButton(
-                      onPressed: _canEdit
-                          ? () => _pickTime(startController)
-                          : null,
-                      icon: const Icon(Icons.schedule),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      code,
+                      style: const TextStyle(
+                        color: Color(0xFF2563EB),
+                        fontSize: 14,
+                        fontWeight: FontWeight.bold,
+                      ),
                     ),
-                  ),
-                  validator: (value) => _timeValidator(value, 'Start time'),
+                    const SizedBox(height: 2),
+                    Text(
+                      title,
+                      style: const TextStyle(
+                        color: Color(0xFF1E293B),
+                        fontSize: 15,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ],
                 ),
               ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: TextFormField(
-                  controller: endController,
-                  enabled: _canEdit,
-                  readOnly: true,
-                  decoration: InputDecoration(
-                    labelText: 'End Time',
-                    hintText: '13:30',
-                    border: const OutlineInputBorder(),
-                    prefixIcon: const Icon(Icons.access_time_filled),
-                    suffixIcon: IconButton(
-                      onPressed: _canEdit
-                          ? () => _pickTime(endController)
-                          : null,
-                      icon: const Icon(Icons.schedule),
-                    ),
+              const SizedBox(width: 8),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
+                decoration: BoxDecoration(
+                  color: const Color(0xFFDCFCE7),
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: Text(
+                  '${totalUnits.toStringAsFixed(2)} units',
+                  style: const TextStyle(
+                    color: Color(0xFF15803D),
+                    fontSize: 12,
+                    fontWeight: FontWeight.bold,
                   ),
-                  validator: (value) => _timeValidator(value, 'End time'),
                 ),
               ),
             ],
           ),
           const SizedBox(height: 12),
-          TextFormField(
-            controller: roomController,
-            enabled: _canEdit,
-            decoration: const InputDecoration(
-              labelText: 'Room',
-              hintText: 'e.g. SLab 2',
-              border: OutlineInputBorder(),
-              prefixIcon: Icon(Icons.meeting_room),
-            ),
+          Text(
+            'Lecture Units: ${lectureUnits.toStringAsFixed(2)} • Laboratory Units: ${laboratoryUnits.toStringAsFixed(2)}',
+            style: const TextStyle(color: Color(0xFF64748B), fontSize: 13),
           ),
+          if (showSchedule) ...[
+            const SizedBox(height: 14),
+            LayoutBuilder(
+              builder: (context, constraints) {
+                final columns = constraints.maxWidth < 430 ? 2 : 3;
+                final width =
+                    (constraints.maxWidth - (columns - 1) * 9) / columns;
+                final time =
+                    _hasValue(subject['startTime']) &&
+                        _hasValue(subject['endTime'])
+                    ? '${_formatTime(subject['startTime'])}–${_formatTime(subject['endTime'])}'
+                    : null;
+                final details = <(String, dynamic)>[
+                  ('Section', subject['section']),
+                  ('Professor', subject['professorName']),
+                  ('Days', subject['days']),
+                  ('Time', time),
+                  ('Room', subject['room']),
+                ];
+                return Wrap(
+                  spacing: 9,
+                  runSpacing: 9,
+                  children: details.map((detail) {
+                    final hasValue = _hasValue(detail.$2);
+                    return SizedBox(
+                      width: width,
+                      child: Container(
+                        padding: const EdgeInsets.all(10),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFFF8FAFC),
+                          borderRadius: BorderRadius.circular(8),
+                        ),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              detail.$1,
+                              style: const TextStyle(
+                                color: Color(0xFF64748B),
+                                fontSize: 11,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                            const SizedBox(height: 4),
+                            Text(
+                              hasValue ? detail.$2.toString() : 'Not published',
+                              style: TextStyle(
+                                color: hasValue
+                                    ? const Color(0xFF1E293B)
+                                    : const Color(0xFF94A3B8),
+                                fontSize: 13,
+                                fontWeight: hasValue
+                                    ? FontWeight.w600
+                                    : FontWeight.normal,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    );
+                  }).toList(),
+                );
+              },
+            ),
+          ],
         ],
       ),
     );
   }
 
-  Widget _buildSubjectHeader({
-    required String subjectCode,
-    required String subjectTitle,
-    required double totalUnits,
-  }) {
-    return Row(
+  Widget _buildErrorBox(String message) => Container(
+    padding: const EdgeInsets.all(16),
+    decoration: BoxDecoration(
+      color: const Color(0xFFFFF1F2),
+      borderRadius: BorderRadius.circular(12),
+      border: Border.all(color: const Color(0xFFFECACA)),
+    ),
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Container(
-          padding: const EdgeInsets.all(8),
-          decoration: BoxDecoration(
-            color: Colors.blue[100],
-            borderRadius: BorderRadius.circular(8),
+        Text(message, style: const TextStyle(color: Color(0xFFB91C1C))),
+        if (_requiresSignIn) ...[
+          const SizedBox(height: 12),
+          OutlinedButton(
+            onPressed: _signInAgain,
+            child: const Text('Sign in again'),
           ),
-          child: Icon(Icons.book, color: Colors.blue[700], size: 20),
-        ),
-        const SizedBox(width: 12),
-        Expanded(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                subjectCode,
-                style: const TextStyle(
-                  fontSize: 14,
-                  fontWeight: FontWeight.bold,
-                  color: Colors.blue,
-                ),
+        ],
+      ],
+    ),
+  );
+
+  Widget _buildEmptyBox({required String title, required String message}) =>
+      Container(
+        width: double.infinity,
+        padding: const EdgeInsets.all(22),
+        decoration: _cardDecoration(),
+        child: Column(
+          children: [
+            const Icon(Icons.info_outline, size: 40, color: Color(0xFFC2410C)),
+            const SizedBox(height: 10),
+            Text(
+              title,
+              textAlign: TextAlign.center,
+              style: const TextStyle(
+                color: Color(0xFF1E293B),
+                fontSize: 17,
+                fontWeight: FontWeight.bold,
               ),
-              const SizedBox(height: 2),
-              Text(
-                subjectTitle,
-                style: const TextStyle(
-                  fontSize: 16,
-                  fontWeight: FontWeight.w600,
-                  color: Colors.black87,
-                ),
-              ),
-            ],
+            ),
+            const SizedBox(height: 7),
+            Text(
+              message,
+              textAlign: TextAlign.center,
+              style: const TextStyle(color: Color(0xFF64748B), height: 1.4),
+            ),
+          ],
+        ),
+      );
+
+  Widget _buildMyStudyLoadTab(AuthProvider authProvider) => RefreshIndicator(
+    onRefresh: _loadMyStudyLoad,
+    child: ListView(
+      physics: const AlwaysScrollableScrollPhysics(),
+      padding: const EdgeInsets.all(16),
+      children: [
+        _buildStudentCard(authProvider),
+        const SizedBox(height: 14),
+        _buildCurrentTermCard(),
+        const SizedBox(height: 14),
+        _buildPublicationCard(),
+        const SizedBox(height: 14),
+        _buildSummaryCard(
+          subjects: _mySubjects.length,
+          totalUnits: _totalUnits(_mySubjects),
+        ),
+        const SizedBox(height: 20),
+        const Text(
+          'Official Subjects and Schedule Details',
+          style: TextStyle(
+            color: Color(0xFF1E293B),
+            fontSize: 20,
+            fontWeight: FontWeight.bold,
           ),
         ),
-        Container(
-          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-          decoration: BoxDecoration(
-            color: Colors.green[100],
-            borderRadius: BorderRadius.circular(12),
+        const SizedBox(height: 7),
+        const Text(
+          'These subjects and class schedules belong to your assigned section.',
+          style: TextStyle(
+            color: Color(0xFF475569),
+            fontSize: 13,
+            height: 1.45,
           ),
-          child: Text(
-            '${totalUnits.toStringAsFixed(2)} units',
-            style: TextStyle(
-              color: Colors.green[700],
-              fontWeight: FontWeight.bold,
-              fontSize: 12,
+        ),
+        const SizedBox(height: 14),
+        if (_isLoadingMyStudyLoad)
+          const Center(
+            child: Padding(
+              padding: EdgeInsets.all(24),
+              child: CircularProgressIndicator(),
+            ),
+          )
+        else if (_myStudyLoadError != null)
+          _buildErrorBox(_myStudyLoadError!)
+        else if (_mySubjects.isEmpty)
+          _buildEmptyBox(
+            title: 'No study load available yet.',
+            message:
+                'No curriculum subjects are configured for $_currentProgramCode, Year $_currentYearLevel, Semester $_currentSemester. Contact the Registrar if this term should have subjects.',
+          )
+        else
+          ..._mySubjects.map(
+            (subject) => _buildSubjectCard(subject, showSchedule: true),
+          ),
+      ],
+    ),
+  );
+
+  Widget _buildPreviewFilterCard() => Container(
+    padding: const EdgeInsets.all(16),
+    decoration: _cardDecoration(),
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        const Text(
+          'Curriculum Preview',
+          style: TextStyle(
+            color: Color(0xFF1E293B),
+            fontSize: 18,
+            fontWeight: FontWeight.bold,
+          ),
+        ),
+        const SizedBox(height: 6),
+        const Text(
+          'You may browse other subjects here, but schedule submission is disabled in this tab.',
+          style: TextStyle(color: Color(0xFF64748B), fontSize: 13, height: 1.4),
+        ),
+        const SizedBox(height: 14),
+        DropdownButtonFormField<String>(
+          initialValue: _previewProgram,
+          decoration: const InputDecoration(
+            labelText: 'Program',
+            border: OutlineInputBorder(),
+            filled: true,
+            fillColor: Color(0xFFF8FAFC),
+          ),
+          items: _programs
+              .map(
+                (program) =>
+                    DropdownMenuItem(value: program, child: Text(program)),
+              )
+              .toList(),
+          onChanged: _isLoadingPreview
+              ? null
+              : (value) {
+                  if (value != null) {
+                    setState(() => _previewProgram = value);
+                  }
+                },
+        ),
+        const SizedBox(height: 12),
+        DropdownButtonFormField<int>(
+          initialValue: _previewYearLevel,
+          decoration: const InputDecoration(
+            labelText: 'Year Level',
+            border: OutlineInputBorder(),
+            filled: true,
+            fillColor: Color(0xFFF8FAFC),
+          ),
+          items: _yearLevels
+              .map(
+                (year) => DropdownMenuItem(
+                  value: year,
+                  child: Text(_yearLabel(year)),
+                ),
+              )
+              .toList(),
+          onChanged: _isLoadingPreview
+              ? null
+              : (value) {
+                  if (value != null) {
+                    setState(() => _previewYearLevel = value);
+                  }
+                },
+        ),
+        const SizedBox(height: 12),
+        DropdownButtonFormField<int>(
+          initialValue: _previewSemester,
+          decoration: const InputDecoration(
+            labelText: 'Semester',
+            border: OutlineInputBorder(),
+            filled: true,
+            fillColor: Color(0xFFF8FAFC),
+          ),
+          items: _semesters
+              .map(
+                (semester) => DropdownMenuItem(
+                  value: semester,
+                  child: Text(_semesterLabel(semester)),
+                ),
+              )
+              .toList(),
+          onChanged: _isLoadingPreview
+              ? null
+              : (value) {
+                  if (value != null) {
+                    setState(() => _previewSemester = value);
+                  }
+                },
+        ),
+        const SizedBox(height: 14),
+        SizedBox(
+          width: double.infinity,
+          child: ElevatedButton(
+            onPressed: _isLoadingPreview ? null : _loadCurriculumPreview,
+            style: ElevatedButton.styleFrom(
+              backgroundColor: const Color(0xFF1D4ED8),
+              foregroundColor: Colors.white,
+              padding: const EdgeInsets.symmetric(vertical: 12),
+            ),
+            child: Text(
+              _isLoadingPreview ? 'Loading Preview...' : 'Load Preview',
             ),
           ),
         ),
       ],
-    );
-  }
+    ),
+  );
 
-  Widget _buildActionButtons() {
-    if (_mySubjects.isEmpty) {
-      return const SizedBox.shrink();
-    }
-
-    if (_isLocked) {
-      return Container(
-        padding: const EdgeInsets.all(14),
-        decoration: BoxDecoration(
-          color: Colors.grey.withOpacity(0.12),
-          borderRadius: BorderRadius.circular(12),
-          border: Border.all(color: Colors.grey.withOpacity(0.25)),
+  Widget _buildReadOnlyNotice() => Container(
+    padding: const EdgeInsets.all(14),
+    decoration: BoxDecoration(
+      color: const Color(0xFFFFF7ED),
+      borderRadius: BorderRadius.circular(12),
+      border: Border.all(color: const Color(0xFFFED7AA)),
+    ),
+    child: const Row(
+      children: [
+        Icon(Icons.visibility, color: Color(0xFFC2410C)),
+        SizedBox(width: 10),
+        Expanded(
+          child: Text(
+            'Read-only preview. You can view subjects here, but you cannot submit schedules from this tab.',
+            style: TextStyle(
+              color: Color(0xFF7C2D12),
+              fontWeight: FontWeight.w600,
+              height: 1.4,
+            ),
+          ),
         ),
-        child: Text(
-          _normalizedStatus == 'approved'
-              ? 'This schedule has already been approved and cannot be edited.'
-              : 'This schedule is pending admin review and cannot be edited for now.',
-          textAlign: TextAlign.center,
-          style: const TextStyle(
-            color: Colors.black87,
-            fontWeight: FontWeight.w600,
+      ],
+    ),
+  );
+
+  Widget _buildCurriculumPreviewTab() => RefreshIndicator(
+    onRefresh: _loadCurriculumPreview,
+    child: ListView(
+      physics: const AlwaysScrollableScrollPhysics(),
+      padding: const EdgeInsets.all(16),
+      children: [
+        _buildPreviewFilterCard(),
+        const SizedBox(height: 14),
+        _buildReadOnlyNotice(),
+        const SizedBox(height: 14),
+        _buildSummaryCard(
+          subjects: _previewSubjects.length,
+          totalUnits: _totalUnits(_previewSubjects),
+        ),
+        const SizedBox(height: 20),
+        const Text(
+          'Curriculum Subjects',
+          style: TextStyle(
+            color: Color(0xFF1E293B),
+            fontSize: 20,
+            fontWeight: FontWeight.bold,
+          ),
+        ),
+        const SizedBox(height: 7),
+        const Text(
+          'Curriculum preview shows subjects and units only. Class schedules are specific to your assigned section.',
+          style: TextStyle(color: Color(0xFF64748B), fontSize: 13, height: 1.4),
+        ),
+        const SizedBox(height: 14),
+        if (_isLoadingPreview)
+          const Center(
+            child: Padding(
+              padding: EdgeInsets.all(24),
+              child: CircularProgressIndicator(),
+            ),
+          )
+        else if (_previewError != null)
+          _buildErrorBox(_previewError!)
+        else if (_previewSubjects.isEmpty)
+          _buildEmptyBox(
+            title: 'No subjects found.',
+            message:
+                'No curriculum subjects were found for the selected program, year level, and semester.',
+          )
+        else
+          ..._previewSubjects.map(
+            (subject) => _buildSubjectCard(subject, showSchedule: false),
+          ),
+      ],
+    ),
+  );
+
+  @override
+  Widget build(BuildContext context) {
+    final authProvider = context.watch<AuthProvider>();
+    if (!authProvider.isAuthenticated) {
+      return Scaffold(
+        appBar: AppBar(
+          title: const Text('Study Load'),
+          backgroundColor: Colors.blue,
+          foregroundColor: Colors.white,
+        ),
+        body: const Center(
+          child: Padding(
+            padding: EdgeInsets.all(24),
+            child: Text(
+              'Please sign in first before viewing your study load.',
+              textAlign: TextAlign.center,
+            ),
           ),
         ),
       );
     }
 
-    return Column(
-      children: [
-        SizedBox(
-          width: double.infinity,
-          child: OutlinedButton.icon(
-            onPressed: _isSaving ? null : _saveDraft,
-            icon: const Icon(Icons.save_outlined),
-            label: const Text('Save Draft'),
-            style: OutlinedButton.styleFrom(
-              padding: const EdgeInsets.symmetric(vertical: 14),
-            ),
-          ),
-        ),
-        const SizedBox(height: 10),
-        SizedBox(
-          width: double.infinity,
-          child: ElevatedButton.icon(
-            onPressed: _isSaving ? null : _submitForValidation,
-            icon: _isSaving
-                ? const SizedBox(
-                    width: 18,
-                    height: 18,
-                    child: CircularProgressIndicator(
-                      strokeWidth: 2,
-                      color: Colors.white,
-                    ),
-                  )
-                : const Icon(Icons.send),
-            label: Text(
-              _isSaving ? 'Saving...' : 'Submit for Admin Validation',
-            ),
-            style: ElevatedButton.styleFrom(
-              backgroundColor: Colors.blue[700],
-              foregroundColor: Colors.white,
-              padding: const EdgeInsets.symmetric(vertical: 14),
-            ),
-          ),
-        ),
-      ],
-    );
-  }
-
-  Widget _buildMyStudyLoadTab(AuthProvider authProvider) {
-    return RefreshIndicator(
-      onRefresh: _loadMyStudyLoad,
-      child: Form(
-        key: _formKey,
-        child: ListView(
-          padding: const EdgeInsets.all(16),
-          children: [
-            _buildStudentCard(authProvider),
-            const SizedBox(height: 16),
-            _buildCurrentTermCard(),
-            const SizedBox(height: 16),
-            _buildStatusCard(),
-            const SizedBox(height: 16),
-            _buildSummaryCard(
-              subjects: _mySubjects.length,
-              totalUnits: _myTotalUnits,
-            ),
-            const SizedBox(height: 20),
-            const Text(
-              'Subjects and Schedule Details',
-              style: TextStyle(
-                fontSize: 20,
-                fontWeight: FontWeight.bold,
-                color: Colors.black87,
-              ),
-            ),
-            const SizedBox(height: 8),
-            const Text(
-              'This area is limited to your current enrolled term. Fill in your section, professor, days, time, and room for each subject.',
-              style: TextStyle(
-                color: Colors.black54,
-                fontSize: 13,
-                height: 1.35,
-              ),
-            ),
-            const SizedBox(height: 16),
-            if (_isLoadingMyStudyLoad)
-              const Center(
-                child: Padding(
-                  padding: EdgeInsets.all(24),
-                  child: CircularProgressIndicator(),
-                ),
-              )
-            else if (_myStudyLoadError != null)
-              _buildErrorBox(_myStudyLoadError!)
-            else if (_mySubjects.isEmpty)
-              _buildEmptyBox(
-                title: 'No study load available yet.',
-                message:
-                    'Your official study load has not been posted yet for your current enrolled term.',
-              )
-            else ...[
-              ..._mySubjects.map(_buildSubjectScheduleCard),
-              const SizedBox(height: 12),
-              _buildActionButtons(),
-            ],
+    return Scaffold(
+      appBar: AppBar(
+        title: const Text('Study Load'),
+        backgroundColor: Colors.blue,
+        foregroundColor: Colors.white,
+        automaticallyImplyLeading: false,
+        bottom: TabBar(
+          controller: _tabController,
+          tabs: const [
+            Tab(icon: Icon(Icons.fact_check), text: 'My Study Load'),
+            Tab(icon: Icon(Icons.visibility), text: 'Curriculum Preview'),
           ],
         ),
       ),
-    );
-  }
-
-  Widget _buildCurriculumPreviewTab() {
-    return RefreshIndicator(
-      onRefresh: _loadCurriculumPreview,
-      child: ListView(
-        padding: const EdgeInsets.all(16),
-        children: [
-          _buildPreviewFilterCard(),
-          const SizedBox(height: 16),
-          _buildReadOnlyNotice(),
-          const SizedBox(height: 16),
-          _buildSummaryCard(
-            subjects: _previewSubjects.length,
-            totalUnits: _previewTotalUnits,
+      body: Container(
+        decoration: const BoxDecoration(
+          gradient: LinearGradient(
+            begin: Alignment.topCenter,
+            end: Alignment.bottomCenter,
+            colors: [Color(0xFFEFF6FF), Color(0xFFF8FBFF)],
           ),
-          const SizedBox(height: 20),
-          const Text(
-            'Curriculum Subjects',
-            style: TextStyle(
-              fontSize: 20,
-              fontWeight: FontWeight.bold,
-              color: Colors.black87,
-            ),
-          ),
-          const SizedBox(height: 16),
-          if (_isLoadingPreview)
-            const Center(
-              child: Padding(
-                padding: EdgeInsets.all(24),
-                child: CircularProgressIndicator(),
-              ),
-            )
-          else if (_previewError != null)
-            _buildErrorBox(_previewError!)
-          else if (_previewSubjects.isEmpty)
-            _buildEmptyBox(
-              title: 'No subjects found.',
-              message:
-                  'No curriculum subjects were found for the selected program, year level, and semester.',
-            )
-          else
-            ..._previewSubjects.map(_buildReadOnlySubjectCard),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildPreviewFilterCard() {
-    return Container(
-      padding: const EdgeInsets.all(16),
-      decoration: _cardDecoration(),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          const Text(
-            'Curriculum Preview',
-            style: TextStyle(
-              fontSize: 18,
-              fontWeight: FontWeight.bold,
-              color: Colors.black87,
-            ),
-          ),
-          const SizedBox(height: 6),
-          const Text(
-            'You may browse other subjects here, but schedule submission is disabled in this tab.',
-            style: TextStyle(color: Colors.black54, fontSize: 13, height: 1.35),
-          ),
-          const SizedBox(height: 12),
-          DropdownButtonFormField<String>(
-            value: _previewProgram,
-            decoration: InputDecoration(
-              labelText: 'Program',
-              prefixIcon: const Icon(Icons.school),
-              border: const OutlineInputBorder(),
-              filled: true,
-              fillColor: Colors.grey[50],
-            ),
-            items: _programs.map((program) {
-              return DropdownMenuItem<String>(
-                value: program,
-                child: Text(program),
-              );
-            }).toList(),
-            onChanged: _isLoadingPreview
-                ? null
-                : (value) {
-                    if (value == null) return;
-                    setState(() => _previewProgram = value);
-                  },
-          ),
-          const SizedBox(height: 12),
-          DropdownButtonFormField<int>(
-            value: _previewYearLevel,
-            decoration: InputDecoration(
-              labelText: 'Year Level',
-              prefixIcon: const Icon(Icons.badge),
-              border: const OutlineInputBorder(),
-              filled: true,
-              fillColor: Colors.grey[50],
-            ),
-            items: _yearLevels.map((year) {
-              return DropdownMenuItem<int>(
-                value: year['value'] as int,
-                child: Text(year['label'] as String),
-              );
-            }).toList(),
-            onChanged: _isLoadingPreview
-                ? null
-                : (value) {
-                    if (value == null) return;
-                    setState(() => _previewYearLevel = value);
-                  },
-          ),
-          const SizedBox(height: 12),
-          DropdownButtonFormField<int>(
-            value: _previewSemester,
-            decoration: InputDecoration(
-              labelText: 'Semester',
-              prefixIcon: const Icon(Icons.calendar_today),
-              border: const OutlineInputBorder(),
-              filled: true,
-              fillColor: Colors.grey[50],
-            ),
-            items: _semesters.map((semester) {
-              return DropdownMenuItem<int>(
-                value: semester['value'] as int,
-                child: Text(semester['label'] as String),
-              );
-            }).toList(),
-            onChanged: _isLoadingPreview
-                ? null
-                : (value) {
-                    if (value == null) return;
-                    setState(() => _previewSemester = value);
-                  },
-          ),
-          const SizedBox(height: 16),
-          SizedBox(
-            width: double.infinity,
-            child: ElevatedButton.icon(
-              onPressed: _isLoadingPreview ? null : _loadCurriculumPreview,
-              icon: const Icon(Icons.search),
-              label: const Text('Load Preview'),
-              style: ElevatedButton.styleFrom(
-                backgroundColor: Colors.blue[700],
-                foregroundColor: Colors.white,
-                padding: const EdgeInsets.symmetric(vertical: 12),
-              ),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildReadOnlyNotice() {
-    return Container(
-      padding: const EdgeInsets.all(14),
-      decoration: BoxDecoration(
-        color: Colors.orange.withOpacity(0.10),
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: Colors.orange.withOpacity(0.35)),
-      ),
-      child: const Row(
-        children: [
-          Icon(Icons.visibility, color: Colors.orange),
-          SizedBox(width: 10),
-          Expanded(
-            child: Text(
-              'Read-only preview. You can view subjects here, but you cannot submit schedules from this tab.',
-              style: TextStyle(
-                color: Colors.black87,
-                fontWeight: FontWeight.w600,
-                height: 1.35,
-              ),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildReadOnlySubjectCard(Map<String, dynamic> subject) {
-    final subjectCode = subject['subjectCode']?.toString() ?? '-';
-    final subjectTitle = subject['subjectTitle']?.toString() ?? '-';
-    final lecUnits = _toDouble(subject['lecUnits']);
-    final labUnits = _toDouble(subject['labUnits']);
-    final totalUnits = _toDouble(subject['totalUnits']);
-
-    return Container(
-      margin: const EdgeInsets.only(bottom: 12),
-      padding: const EdgeInsets.all(16),
-      decoration: _cardDecoration(),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          _buildSubjectHeader(
-            subjectCode: subjectCode,
-            subjectTitle: subjectTitle,
-            totalUnits: totalUnits,
-          ),
-          const SizedBox(height: 12),
-          Text(
-            'Lecture Units: ${lecUnits.toStringAsFixed(2)} • Laboratory Units: ${labUnits.toStringAsFixed(2)}',
-            style: TextStyle(color: Colors.grey[700], fontSize: 13),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildErrorBox(String message) {
-    return Container(
-      padding: const EdgeInsets.all(16),
-      decoration: BoxDecoration(
-        color: Colors.red[50],
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: Colors.red.shade200),
-      ),
-      child: Text(message, style: const TextStyle(color: Colors.red)),
-    );
-  }
-
-  Widget _buildEmptyBox({required String title, required String message}) {
-    return Container(
-      padding: const EdgeInsets.all(20),
-      decoration: BoxDecoration(
-        color: Colors.orange[50],
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: Colors.orange.shade200),
-      ),
-      child: Column(
-        children: [
-          const Icon(Icons.info_outline, size: 42, color: Colors.orange),
-          const SizedBox(height: 12),
-          Text(
-            title,
-            style: const TextStyle(
-              fontSize: 18,
-              fontWeight: FontWeight.bold,
-              color: Colors.orange,
-            ),
-          ),
-          const SizedBox(height: 8),
-          Text(
-            message,
-            textAlign: TextAlign.center,
-            style: const TextStyle(color: Colors.orange),
-          ),
-        ],
-      ),
-    );
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final authProvider = context.watch<AuthProvider>();
-    final isSignedIn = authProvider.isAuthenticated;
-
-    return DefaultTabController(
-      length: 2,
-      child: Scaffold(
-        body: Container(
-          decoration: const BoxDecoration(
-            gradient: LinearGradient(
-              begin: Alignment.topCenter,
-              end: Alignment.bottomCenter,
-              colors: [Color(0xFF3F7ED8), Color(0xFF8EC7FF), Color(0xFFD6ECFF)],
-            ),
-          ),
-          child: Scaffold(
-            backgroundColor: Colors.transparent,
-            appBar: AppBar(
-              title: const Text('Study Load'),
-              backgroundColor: Colors.blue,
-              foregroundColor: Colors.white,
-              elevation: 0,
-              automaticallyImplyLeading: false,
-              bottom: const TabBar(
-                labelColor: Colors.white,
-                unselectedLabelColor: Colors.white70,
-                indicatorColor: Colors.white,
-                tabs: [
-                  Tab(icon: Icon(Icons.fact_check), text: 'My Study Load'),
-                  Tab(icon: Icon(Icons.visibility), text: 'Curriculum Preview'),
-                ],
-              ),
-            ),
-            body: !isSignedIn
-                ? _buildNotSignedInView()
-                : TabBarView(
-                    children: [
-                      _buildMyStudyLoadTab(authProvider),
-                      _buildCurriculumPreviewTab(),
-                    ],
-                  ),
-          ),
+        ),
+        child: TabBarView(
+          controller: _tabController,
+          children: [
+            _buildMyStudyLoadTab(authProvider),
+            _buildCurriculumPreviewTab(),
+          ],
         ),
       ),
     );

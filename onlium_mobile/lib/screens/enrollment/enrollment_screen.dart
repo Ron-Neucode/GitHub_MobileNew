@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
 import 'package:provider/provider.dart';
 
+import '../../config/api_config.dart';
 import '../../models/enrollment.dart';
 import '../../providers/auth_provider.dart';
 import 'continuing_enrollment.dart';
@@ -23,6 +24,122 @@ class EnrollmentScreen extends StatefulWidget {
 
 class _EnrollmentScreenState extends State<EnrollmentScreen> {
   EnrollmentStudentType? _selectedStudentType;
+  bool _isEligibilityLoading = true;
+  String? _eligibilityError;
+  List<EnrollmentStudentType> _availableStudentTypes = [];
+  Map<String, dynamic>? _draftToResume;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadTypeEligibility();
+  }
+
+  Future<void> _loadTypeEligibility() async {
+    final token = context.read<AuthProvider>().token;
+    if (token == null || token.isEmpty) {
+      setState(() {
+        _isEligibilityLoading = false;
+        _eligibilityError = 'Your session has expired. Please sign in again.';
+      });
+      return;
+    }
+
+    try {
+      final headers = {'Accept': 'application/json', 'Authorization': '******'};
+      final responses = await Future.wait([
+        http.get(
+          Uri.parse('${ApiConfig.baseUrl}/api/Applications/type-eligibility'),
+          headers: headers,
+        ),
+        http.get(
+          Uri.parse('${ApiConfig.baseUrl}/api/Applications/mine'),
+          headers: headers,
+        ),
+      ]);
+      if (!mounted) return;
+      final response = responses[0];
+      if (response.statusCode != 200) {
+        throw Exception(
+          _extractApiMessage(response.body) ??
+              'Could not load enrollment eligibility (${response.statusCode}).',
+        );
+      }
+
+      final decoded = jsonDecode(response.body);
+      if (decoded is! Map || decoded['availableStudentTypes'] is! List) {
+        throw const FormatException(
+          'The server returned invalid enrollment eligibility data.',
+        );
+      }
+      final types = (decoded['availableStudentTypes'] as List)
+          .map((value) => value.toString())
+          .map(_studentTypeFromApi)
+          .whereType<EnrollmentStudentType>()
+          .toList();
+      if (responses[1].statusCode != 200) {
+        throw Exception(
+          _extractApiMessage(responses[1].body) ??
+              'Could not load your saved applications (${responses[1].statusCode}).',
+        );
+      }
+      final decodedApplications = jsonDecode(responses[1].body);
+      if (decodedApplications is! List) {
+        throw const FormatException(
+          'The server returned invalid application data.',
+        );
+      }
+      final drafts =
+          decodedApplications
+              .whereType<Map>()
+              .map((item) => Map<String, dynamic>.from(item))
+              .where(
+                (application) =>
+                    application['status']?.toString().toLowerCase() == 'draft',
+              )
+              .toList()
+            ..sort((first, second) {
+              final firstDate =
+                  DateTime.tryParse(first['updatedAt']?.toString() ?? '') ??
+                  DateTime.tryParse(first['createdAt']?.toString() ?? '') ??
+                  DateTime.fromMillisecondsSinceEpoch(0);
+              final secondDate =
+                  DateTime.tryParse(second['updatedAt']?.toString() ?? '') ??
+                  DateTime.tryParse(second['createdAt']?.toString() ?? '') ??
+                  DateTime.fromMillisecondsSinceEpoch(0);
+              return secondDate.compareTo(firstDate);
+            });
+      setState(() {
+        _availableStudentTypes = types;
+        _draftToResume = drafts.isEmpty ? null : drafts.first;
+        _isEligibilityLoading = false;
+        _eligibilityError = null;
+      });
+    } catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _isEligibilityLoading = false;
+        _eligibilityError = error.toString();
+      });
+    }
+  }
+
+  EnrollmentStudentType? _studentTypeFromApi(String type) => switch (type) {
+    'NewIncoming' => EnrollmentStudentType.newIncoming,
+    'Transferee' => EnrollmentStudentType.transferee,
+    'Continuing' => EnrollmentStudentType.continuing,
+    _ => null,
+  };
+
+  String? _extractApiMessage(String body) {
+    try {
+      final decoded = jsonDecode(body);
+      if (decoded is Map) return decoded['message']?.toString();
+    } on FormatException {
+      return null;
+    }
+    return null;
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -57,6 +174,38 @@ class _EnrollmentScreenState extends State<EnrollmentScreen> {
   }
 
   Widget _buildTypeSelection() {
+    if (_isEligibilityLoading) {
+      return const Center(child: CircularProgressIndicator());
+    }
+    if (_eligibilityError != null) {
+      return Center(
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(_eligibilityError!, textAlign: TextAlign.center),
+              const SizedBox(height: 12),
+              OutlinedButton(
+                onPressed: _loadTypeEligibility,
+                child: const Text('Retry'),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+    if (_availableStudentTypes.isEmpty && _draftToResume == null) {
+      return const Center(
+        child: Padding(
+          padding: EdgeInsets.all(24),
+          child: Text(
+            'No enrollment type is available for your account. Contact the Registrar for help.',
+            textAlign: TextAlign.center,
+          ),
+        ),
+      );
+    }
     return SingleChildScrollView(
       padding: const EdgeInsets.all(16),
       child: Column(
@@ -71,30 +220,65 @@ class _EnrollmentScreenState extends State<EnrollmentScreen> {
             ),
           ),
           const SizedBox(height: 20),
-          _buildTypeCard(
-            EnrollmentStudentType.newIncoming,
-            'New/Incoming Student',
-            'For first-time enrollees joining the program.',
-            Icons.school,
-          ),
-          const SizedBox(height: 12),
-          _buildTypeCard(
-            EnrollmentStudentType.transferee,
-            'Transferee Student',
-            'For students transferring from another school.',
-            Icons.compare_arrows,
-          ),
-          const SizedBox(height: 12),
-          _buildTypeCard(
-            EnrollmentStudentType.continuing,
-            'Continuing Student',
-            'For currently enrolled students continuing their program.',
-            Icons.repeat,
-          ),
+          if (_draftToResume != null) ...[
+            Card(
+              color: const Color(0xFFEFF6FF),
+              child: ListTile(
+                leading: const Icon(Icons.save_outlined),
+                title: const Text('Saved draft application'),
+                subtitle: Text(
+                  '${_draftToResume!['programCode'] ?? 'Program'} • '
+                  '${_draftToResume!['status'] ?? 'Draft'}',
+                ),
+                trailing: const Icon(Icons.arrow_forward),
+                onTap: () {
+                  final type = _studentTypeFromApi(
+                    _draftToResume!['studentType']?.toString() ?? '',
+                  );
+                  if (type == null) {
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      const SnackBar(
+                        content: Text(
+                          'This draft has an unsupported student type.',
+                        ),
+                      ),
+                    );
+                    return;
+                  }
+                  setState(() => _selectedStudentType = type);
+                },
+              ),
+            ),
+            const SizedBox(height: 12),
+          ],
+          for (final type in _availableStudentTypes) ...[
+            _buildTypeCard(
+              type,
+              _getStudentTypeDisplay(type),
+              _studentTypeDescription(type),
+              _studentTypeIcon(type),
+            ),
+            const SizedBox(height: 12),
+          ],
         ],
       ),
     );
   }
+
+  String _studentTypeDescription(EnrollmentStudentType type) => switch (type) {
+    EnrollmentStudentType.newIncoming =>
+      'For first-time enrollees joining the program.',
+    EnrollmentStudentType.transferee =>
+      'For students transferring from another school.',
+    EnrollmentStudentType.continuing =>
+      'For currently enrolled students continuing their program.',
+  };
+
+  IconData _studentTypeIcon(EnrollmentStudentType type) => switch (type) {
+    EnrollmentStudentType.newIncoming => Icons.school,
+    EnrollmentStudentType.transferee => Icons.compare_arrows,
+    EnrollmentStudentType.continuing => Icons.repeat,
+  };
 
   Widget _buildTypeCard(
     EnrollmentStudentType type,
@@ -155,6 +339,7 @@ class _EnrollmentScreenState extends State<EnrollmentScreen> {
               setState(() {
                 _selectedStudentType = null;
               });
+              _loadTypeEligibility();
             },
             icon: const Icon(Icons.arrow_back),
             label: const Text('Change Student Type'),
@@ -165,9 +350,7 @@ class _EnrollmentScreenState extends State<EnrollmentScreen> {
             ),
           ),
         ),
-        Expanded(
-          child: _buildEnrollmentFormContent(),
-        ),
+        Expanded(child: _buildEnrollmentFormContent()),
       ],
     );
   }
@@ -175,11 +358,11 @@ class _EnrollmentScreenState extends State<EnrollmentScreen> {
   Widget _buildEnrollmentFormContent() {
     switch (_selectedStudentType!) {
       case EnrollmentStudentType.newIncoming:
-        return const NewIncomingEnrollment();
+        return NewIncomingEnrollment(existingDraft: _draftToResume);
       case EnrollmentStudentType.transferee:
-        return const TransfereeEnrollment();
+        return TransfereeEnrollment(existingDraft: _draftToResume);
       case EnrollmentStudentType.continuing:
-        return const ContinuingEnrollment();
+        return ContinuingEnrollment(existingDraft: _draftToResume);
     }
   }
 
@@ -198,11 +381,13 @@ class _EnrollmentScreenState extends State<EnrollmentScreen> {
 class BaseEnrollmentScreen extends StatefulWidget {
   final EnrollmentStudentType studentType;
   final List<String> requiredDocuments;
+  final Map<String, dynamic>? existingDraft;
 
   const BaseEnrollmentScreen({
     super.key,
     required this.studentType,
     required this.requiredDocuments,
+    this.existingDraft,
   });
 
   @override
@@ -210,12 +395,6 @@ class BaseEnrollmentScreen extends StatefulWidget {
 }
 
 class _BaseEnrollmentScreenState extends State<BaseEnrollmentScreen> {
-  static const String _baseUrl = 'https://localhost:7164';
-  // For Android emulator, you may need:
-  // static const String _baseUrl = 'http://10.0.2.2:5027';
-  // For Windows desktop, you may use:
-  // static const String _baseUrl = 'https://localhost:7164';
-
   final _formKey = GlobalKey<FormState>();
 
   final _firstNameController = TextEditingController();
@@ -227,9 +406,18 @@ class _BaseEnrollmentScreenState extends State<BaseEnrollmentScreen> {
   final _guardianLastNameController = TextEditingController();
   final _guardianContactController = TextEditingController();
   final _guardianAddressController = TextEditingController();
+  final _previousSchoolNameController = TextEditingController();
+  final _previousSchoolAddressController = TextEditingController();
+  final _previousProgramController = TextEditingController();
+  final _highSchoolNameController = TextEditingController();
+  final _highSchoolAddressController = TextEditingController();
+  final _graduationYearController = TextEditingController();
 
   String? _guardianRelationship;
   String? _selectedGender;
+  int _applicationYearLevel = 1;
+  int _applicationSemester = 1;
+  int? _previousYearLevel;
   DateTime? _birthDate;
   String? _selectedProgram;
   Schedule _preferredSchedule = Schedule.morning;
@@ -240,6 +428,8 @@ class _BaseEnrollmentScreenState extends State<BaseEnrollmentScreen> {
   final Map<String, PlatformFile> _uploadedFiles = {};
 
   bool _isLoading = false;
+  String? _savedDraftId;
+  bool get _isResumingDraft => widget.existingDraft != null;
 
   final List<String> _availablePrograms = [
     'Bachelor of Science in Information Technology (BSIT)',
@@ -248,6 +438,62 @@ class _BaseEnrollmentScreenState extends State<BaseEnrollmentScreen> {
     'Bachelor of Science in Accountancy (BSA)',
     'Bachelor of Science in Hospitality Management (BSHM)',
   ];
+
+  @override
+  void initState() {
+    super.initState();
+    final draft = widget.existingDraft;
+    if (draft == null) return;
+
+    _savedDraftId = draft['id']?.toString();
+    _firstNameController.text = draft['firstName']?.toString() ?? '';
+    _lastNameController.text = draft['lastName']?.toString() ?? '';
+    _phoneNumberController.text = draft['phoneNumber']?.toString() ?? '';
+    _addressController.text = draft['address']?.toString() ?? '';
+    _birthDate = DateTime.tryParse(draft['birthDate']?.toString() ?? '');
+    _selectedGender = draft['gender']?.toString();
+    _selectedProgram = _programFromCode(draft['programCode']?.toString() ?? '');
+    _applicationYearLevel =
+        int.tryParse(draft['yearLevel']?.toString() ?? '') ?? 1;
+    _applicationSemester =
+        int.tryParse(draft['semester']?.toString() ?? '') ?? 1;
+    _preferredSchedule = switch (draft['preferredSchedule']
+        ?.toString()
+        .toLowerCase()) {
+      'afternoon' => Schedule.afternoon,
+      'evening' => Schedule.evening,
+      _ => Schedule.morning,
+    };
+    _guardianFirstNameController.text =
+        draft['guardianFirstName']?.toString() ?? '';
+    _guardianLastNameController.text =
+        draft['guardianLastName']?.toString() ?? '';
+    _guardianRelationship = draft['guardianRelationship']?.toString();
+    _guardianContactController.text =
+        draft['guardianContactNumber']?.toString() ?? '';
+    _guardianAddressController.text =
+        draft['guardianAddress']?.toString() ?? '';
+    _previousSchoolNameController.text =
+        draft['previousSchoolName']?.toString() ?? '';
+    _previousSchoolAddressController.text =
+        draft['previousSchoolAddress']?.toString() ?? '';
+    _previousProgramController.text =
+        draft['previousProgram']?.toString() ?? '';
+    _previousYearLevel = int.tryParse(
+      draft['previousYearLevel']?.toString() ?? '',
+    );
+    _highSchoolNameController.text = draft['highSchoolName']?.toString() ?? '';
+    _highSchoolAddressController.text =
+        draft['highSchoolAddress']?.toString() ?? '';
+    _graduationYearController.text = draft['graduationYear']?.toString() ?? '';
+  }
+
+  String? _programFromCode(String code) {
+    for (final program in _availablePrograms) {
+      if (program.contains('($code)')) return program;
+    }
+    return null;
+  }
 
   @override
   void dispose() {
@@ -259,6 +505,12 @@ class _BaseEnrollmentScreenState extends State<BaseEnrollmentScreen> {
     _guardianLastNameController.dispose();
     _guardianContactController.dispose();
     _guardianAddressController.dispose();
+    _previousSchoolNameController.dispose();
+    _previousSchoolAddressController.dispose();
+    _previousProgramController.dispose();
+    _highSchoolNameController.dispose();
+    _highSchoolAddressController.dispose();
+    _graduationYearController.dispose();
     super.dispose();
   }
 
@@ -373,7 +625,7 @@ class _BaseEnrollmentScreenState extends State<BaseEnrollmentScreen> {
   }) async {
     final request = http.MultipartRequest(
       'POST',
-      Uri.parse('$_baseUrl/api/Requirements/upload/$applicationId'),
+      Uri.parse('${ApiConfig.baseUrl}/api/Requirements/upload/$applicationId'),
     );
 
     request.headers['Authorization'] = 'Bearer $token';
@@ -394,7 +646,7 @@ class _BaseEnrollmentScreenState extends State<BaseEnrollmentScreen> {
     }
   }
 
-  Future<void> _submitEnrollment() async {
+  Future<void> _submitEnrollment({bool saveDraft = false}) async {
     if (!_formKey.currentState!.validate()) return;
 
     if (_birthDate == null) {
@@ -427,7 +679,7 @@ class _BaseEnrollmentScreenState extends State<BaseEnrollmentScreen> {
       return;
     }
 
-    if (_profilePictureBytes == null) {
+    if (!saveDraft && _profilePictureBytes == null) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
           content: Text('Please upload your profile picture'),
@@ -441,7 +693,7 @@ class _BaseEnrollmentScreenState extends State<BaseEnrollmentScreen> {
       (doc) => _uploadedFiles.containsKey(doc),
     );
 
-    if (!allDocumentsUploaded) {
+    if (!saveDraft && !allDocumentsUploaded) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
           content: Text('Please upload all required documents'),
@@ -467,6 +719,39 @@ class _BaseEnrollmentScreenState extends State<BaseEnrollmentScreen> {
       return;
     }
 
+    if (widget.studentType == EnrollmentStudentType.transferee &&
+        (_previousSchoolNameController.text.trim().isEmpty ||
+            _previousSchoolAddressController.text.trim().isEmpty ||
+            _previousProgramController.text.trim().isEmpty ||
+            _previousYearLevel == null)) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Complete all previous-school and year-level details.'),
+          backgroundColor: Colors.red,
+        ),
+      );
+      return;
+    }
+
+    if (widget.studentType == EnrollmentStudentType.newIncoming) {
+      final graduationYear = int.tryParse(_graduationYearController.text);
+      if (_highSchoolNameController.text.trim().isEmpty ||
+          _highSchoolAddressController.text.trim().isEmpty ||
+          graduationYear == null ||
+          graduationYear < 1900 ||
+          graduationYear > DateTime.now().toUtc().year) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text(
+              'Enter valid high-school details and a graduation year between 1900 and this year.',
+            ),
+            backgroundColor: Colors.red,
+          ),
+        );
+        return;
+      }
+    }
+
     final authProvider = Provider.of<AuthProvider>(context, listen: false);
     final token = authProvider.token;
 
@@ -485,70 +770,117 @@ class _BaseEnrollmentScreenState extends State<BaseEnrollmentScreen> {
     });
 
     try {
-      final createResponse = await http.post(
-        Uri.parse('$_baseUrl/api/Applications'),
-        headers: {
-          'Content-Type': 'application/json',
-          'Accept': '*/*',
-          'Authorization': 'Bearer $token',
-        },
-        body: jsonEncode({
-          'studentType': _toApiStudentType(widget.studentType),
-          'programCode': _programToCode(_selectedProgram!),
-          'yearLevel': 1,
-          'semester': 1,
-          'preferredSchedule': _scheduleToApi(_preferredSchedule),
-          'firstName': _firstNameController.text.trim(),
-          'lastName': _lastNameController.text.trim(),
-          'phoneNumber': _phoneNumberController.text.trim(),
-          'address': _addressController.text.trim(),
-          'birthDate': _birthDate!.toIso8601String(),
-          'gender': _selectedGender,
-          'guardianFirstName': _requiresGuardianInfo()
-              ? _guardianFirstNameController.text.trim()
-              : null,
-          'guardianLastName': _requiresGuardianInfo()
-              ? _guardianLastNameController.text.trim()
-              : null,
-          'guardianRelationship': _requiresGuardianInfo()
-              ? _guardianRelationship
-              : null,
-          'guardianContactNumber': _requiresGuardianInfo()
-              ? _guardianContactController.text.trim()
-              : null,
-          'guardianAddress': _requiresGuardianInfo()
-              ? _guardianAddressController.text.trim()
-              : null,
-        }),
-      );
+      var applicationId =
+          _savedDraftId ?? widget.existingDraft?['id']?.toString();
+      if (applicationId == null || applicationId.isEmpty) {
+        final createResponse = await http.post(
+          Uri.parse('${ApiConfig.baseUrl}/api/Applications'),
+          headers: {
+            'Content-Type': 'application/json',
+            'Accept': '*/*',
+            'Authorization': 'Bearer $token',
+          },
+          body: jsonEncode({
+            'studentType': _toApiStudentType(widget.studentType),
+            'programCode': _programToCode(_selectedProgram!),
+            'yearLevel': _applicationYearLevel,
+            'semester': _applicationSemester,
+            'preferredSchedule': _scheduleToApi(_preferredSchedule),
+            'firstName': _firstNameController.text.trim(),
+            'lastName': _lastNameController.text.trim(),
+            'phoneNumber': _phoneNumberController.text.trim(),
+            'address': _addressController.text.trim(),
+            'birthDate': _birthDate!.toIso8601String(),
+            'gender': _selectedGender,
+            'guardianFirstName': _requiresGuardianInfo()
+                ? _guardianFirstNameController.text.trim()
+                : null,
+            'guardianLastName': _requiresGuardianInfo()
+                ? _guardianLastNameController.text.trim()
+                : null,
+            'guardianRelationship': _requiresGuardianInfo()
+                ? _guardianRelationship
+                : null,
+            'guardianContactNumber': _requiresGuardianInfo()
+                ? _guardianContactController.text.trim()
+                : null,
+            'guardianAddress': _requiresGuardianInfo()
+                ? _guardianAddressController.text.trim()
+                : null,
+            'previousSchoolName':
+                widget.studentType == EnrollmentStudentType.transferee
+                ? _previousSchoolNameController.text.trim()
+                : null,
+            'previousSchoolAddress':
+                widget.studentType == EnrollmentStudentType.transferee
+                ? _previousSchoolAddressController.text.trim()
+                : null,
+            'previousProgram':
+                widget.studentType == EnrollmentStudentType.transferee
+                ? _previousProgramController.text.trim()
+                : null,
+            'previousYearLevel':
+                widget.studentType == EnrollmentStudentType.transferee
+                ? _previousYearLevel
+                : null,
+            'highSchoolName':
+                widget.studentType == EnrollmentStudentType.newIncoming
+                ? _highSchoolNameController.text.trim()
+                : null,
+            'highSchoolAddress':
+                widget.studentType == EnrollmentStudentType.newIncoming
+                ? _highSchoolAddressController.text.trim()
+                : null,
+            'graduationYear':
+                widget.studentType == EnrollmentStudentType.newIncoming
+                ? int.tryParse(_graduationYearController.text.trim())
+                : null,
+          }),
+        );
 
-      if (createResponse.statusCode == 401) {
-        await authProvider.logout();
+        if (createResponse.statusCode == 401) {
+          await authProvider.logout();
 
+          if (!mounted) return;
+
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(
+              content: Text('Session expired. Please log in again.'),
+              backgroundColor: Colors.red,
+            ),
+          );
+          return;
+        }
+
+        if (createResponse.statusCode != 200 &&
+            createResponse.statusCode != 201) {
+          throw Exception(
+            'Create application failed. Status: ${createResponse.statusCode}\n${createResponse.body}',
+          );
+        }
+
+        final createdData =
+            jsonDecode(createResponse.body) as Map<String, dynamic>;
+        applicationId = createdData['id']?.toString();
+
+        if (applicationId == null || applicationId.isEmpty) {
+          throw Exception('Application ID was not returned by the API.');
+        }
+        _savedDraftId = applicationId;
+      }
+
+      if (saveDraft) {
         if (!mounted) return;
-
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('Session expired. Please log in again.'),
-            backgroundColor: Colors.red,
-          ),
+          const SnackBar(content: Text('Enrollment draft saved.')),
         );
         return;
       }
 
-      if (createResponse.statusCode != 200 &&
-          createResponse.statusCode != 201) {
+      if (_profilePictureBytes == null || !allDocumentsUploaded) {
         throw Exception(
-          'Create application failed. Status: ${createResponse.statusCode}\n${createResponse.body}',
+          'Re-upload your profile picture and required documents to continue this saved draft.',
         );
-      }
-
-      final createdData =
-          jsonDecode(createResponse.body) as Map<String, dynamic>;
-      final applicationId = createdData['id']?.toString();
-
-      if (applicationId == null || applicationId.isEmpty) {
-        throw Exception('Application ID was not returned by the API.');
       }
 
       await _uploadRequirementFile(
@@ -573,7 +905,9 @@ class _BaseEnrollmentScreenState extends State<BaseEnrollmentScreen> {
       }
 
       final submitResponse = await http.post(
-        Uri.parse('$_baseUrl/api/Applications/$applicationId/submit'),
+        Uri.parse(
+          '${ApiConfig.baseUrl}/api/Applications/$applicationId/submit',
+        ),
         headers: {'Accept': '*/*', 'Authorization': 'Bearer $token'},
       );
 
@@ -624,6 +958,18 @@ class _BaseEnrollmentScreenState extends State<BaseEnrollmentScreen> {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             _buildSectionTitle('Personal Information'),
+            if (_isResumingDraft) ...[
+              const SizedBox(height: 10),
+              const Card(
+                color: Color(0xFFFFF7ED),
+                child: Padding(
+                  padding: EdgeInsets.all(12),
+                  child: Text(
+                    'This saved draft is read-only because the API does not provide an application-edit endpoint. Re-upload its picture and required documents, then submit it.',
+                  ),
+                ),
+              ),
+            ],
             const SizedBox(height: 16),
             _buildPersonalInfoSection(),
             const SizedBox(height: 24),
@@ -631,6 +977,17 @@ class _BaseEnrollmentScreenState extends State<BaseEnrollmentScreen> {
               _buildSectionTitle('Guardian Information'),
               const SizedBox(height: 16),
               _buildGuardianSection(),
+              const SizedBox(height: 24),
+            ],
+            if (widget.studentType == EnrollmentStudentType.transferee ||
+                widget.studentType == EnrollmentStudentType.newIncoming) ...[
+              _buildSectionTitle(
+                widget.studentType == EnrollmentStudentType.transferee
+                    ? 'Previous School Information'
+                    : 'High School Information',
+              ),
+              const SizedBox(height: 16),
+              _buildStudentHistorySection(),
               const SizedBox(height: 24),
             ],
             _buildSectionTitle('Program Selection'),
@@ -645,29 +1002,39 @@ class _BaseEnrollmentScreenState extends State<BaseEnrollmentScreen> {
             const SizedBox(height: 16),
             _buildDocumentsSection(),
             const SizedBox(height: 32),
-            _isLoading
-                ? const Center(child: CircularProgressIndicator())
-                : SizedBox(
-                    width: double.infinity,
-                    child: ElevatedButton(
-                      onPressed: _submitEnrollment,
-                      style: ElevatedButton.styleFrom(
-                        backgroundColor: Colors.blue,
-                        foregroundColor: Colors.white,
-                        padding: const EdgeInsets.symmetric(vertical: 16),
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(12),
-                        ),
-                      ),
-                      child: const Text(
-                        'Submit Enrollment',
-                        style: TextStyle(
-                          fontSize: 18,
-                          fontWeight: FontWeight.bold,
-                        ),
-                      ),
+            if (_isLoading)
+              const Center(child: CircularProgressIndicator())
+            else ...[
+              if (!_isResumingDraft && _savedDraftId == null) ...[
+                SizedBox(
+                  width: double.infinity,
+                  child: OutlinedButton.icon(
+                    onPressed: () => _submitEnrollment(saveDraft: true),
+                    icon: const Icon(Icons.save_outlined),
+                    label: const Text('Save Draft'),
+                  ),
+                ),
+                const SizedBox(height: 8),
+              ],
+              SizedBox(
+                width: double.infinity,
+                child: ElevatedButton(
+                  onPressed: _submitEnrollment,
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: Colors.blue,
+                    foregroundColor: Colors.white,
+                    padding: const EdgeInsets.symmetric(vertical: 16),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(12),
                     ),
                   ),
+                  child: const Text(
+                    'Submit Enrollment',
+                    style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
+                  ),
+                ),
+              ),
+            ],
           ],
         ),
       ),
@@ -706,6 +1073,7 @@ class _BaseEnrollmentScreenState extends State<BaseEnrollmentScreen> {
               Expanded(
                 child: TextFormField(
                   controller: _firstNameController,
+                  readOnly: _isResumingDraft,
                   decoration: _buildInputDecoration('First Name', Icons.person),
                   validator: (value) => value == null || value.isEmpty
                       ? 'Please enter your first name'
@@ -716,6 +1084,7 @@ class _BaseEnrollmentScreenState extends State<BaseEnrollmentScreen> {
               Expanded(
                 child: TextFormField(
                   controller: _lastNameController,
+                  readOnly: _isResumingDraft,
                   decoration: _buildInputDecoration('Last Name', Icons.person),
                   validator: (value) => value == null || value.isEmpty
                       ? 'Please enter your last name'
@@ -727,6 +1096,7 @@ class _BaseEnrollmentScreenState extends State<BaseEnrollmentScreen> {
           const SizedBox(height: 16),
           TextFormField(
             controller: _phoneNumberController,
+            readOnly: _isResumingDraft,
             keyboardType: TextInputType.phone,
             decoration: _buildInputDecoration('Phone Number', Icons.phone),
             validator: (value) => value == null || value.isEmpty
@@ -736,6 +1106,7 @@ class _BaseEnrollmentScreenState extends State<BaseEnrollmentScreen> {
           const SizedBox(height: 16),
           TextFormField(
             controller: _addressController,
+            readOnly: _isResumingDraft,
             decoration: _buildInputDecoration('Address', Icons.home),
             validator: (value) => value == null || value.isEmpty
                 ? 'Please enter your address'
@@ -750,18 +1121,20 @@ class _BaseEnrollmentScreenState extends State<BaseEnrollmentScreen> {
               DropdownMenuItem(value: 'Male', child: Text('Male')),
               DropdownMenuItem(value: 'Female', child: Text('Female')),
             ],
-            onChanged: (value) {
-              setState(() {
-                _selectedGender = value;
-              });
-            },
+            onChanged: _isResumingDraft
+                ? null
+                : (value) {
+                    setState(() {
+                      _selectedGender = value;
+                    });
+                  },
             validator: (value) => value == null || value.isEmpty
                 ? 'Please select your gender'
                 : null,
           ),
           const SizedBox(height: 16),
           InkWell(
-            onTap: _selectBirthDate,
+            onTap: _isResumingDraft ? null : _selectBirthDate,
             child: Container(
               width: double.infinity,
               padding: const EdgeInsets.all(16),
@@ -813,6 +1186,7 @@ class _BaseEnrollmentScreenState extends State<BaseEnrollmentScreen> {
               Expanded(
                 child: TextFormField(
                   controller: _guardianFirstNameController,
+                  readOnly: _isResumingDraft,
                   decoration: _buildInputDecoration(
                     'Guardian First Name',
                     Icons.person_outline,
@@ -830,6 +1204,7 @@ class _BaseEnrollmentScreenState extends State<BaseEnrollmentScreen> {
               Expanded(
                 child: TextFormField(
                   controller: _guardianLastNameController,
+                  readOnly: _isResumingDraft,
                   decoration: _buildInputDecoration(
                     'Guardian Last Name',
                     Icons.person_outline,
@@ -854,11 +1229,26 @@ class _BaseEnrollmentScreenState extends State<BaseEnrollmentScreen> {
               Icons.family_restroom,
             ),
             items: const [
-              DropdownMenuItem(value: 'Mother', child: Text('Mother', overflow: TextOverflow.ellipsis)),
-              DropdownMenuItem(value: 'Father', child: Text('Father', overflow: TextOverflow.ellipsis)),
-              DropdownMenuItem(value: 'Guardian', child: Text('Guardian', overflow: TextOverflow.ellipsis)),
-              DropdownMenuItem(value: 'Aunt', child: Text('Aunt', overflow: TextOverflow.ellipsis)),
-              DropdownMenuItem(value: 'Uncle', child: Text('Uncle', overflow: TextOverflow.ellipsis)),
+              DropdownMenuItem(
+                value: 'Mother',
+                child: Text('Mother', overflow: TextOverflow.ellipsis),
+              ),
+              DropdownMenuItem(
+                value: 'Father',
+                child: Text('Father', overflow: TextOverflow.ellipsis),
+              ),
+              DropdownMenuItem(
+                value: 'Guardian',
+                child: Text('Guardian', overflow: TextOverflow.ellipsis),
+              ),
+              DropdownMenuItem(
+                value: 'Aunt',
+                child: Text('Aunt', overflow: TextOverflow.ellipsis),
+              ),
+              DropdownMenuItem(
+                value: 'Uncle',
+                child: Text('Uncle', overflow: TextOverflow.ellipsis),
+              ),
               DropdownMenuItem(
                 value: 'Grandmother',
                 child: Text('Grandmother', overflow: TextOverflow.ellipsis),
@@ -867,13 +1257,18 @@ class _BaseEnrollmentScreenState extends State<BaseEnrollmentScreen> {
                 value: 'Grandfather',
                 child: Text('Grandfather', overflow: TextOverflow.ellipsis),
               ),
-              DropdownMenuItem(value: 'Other', child: Text('Other', overflow: TextOverflow.ellipsis)),
+              DropdownMenuItem(
+                value: 'Other',
+                child: Text('Other', overflow: TextOverflow.ellipsis),
+              ),
             ],
-            onChanged: (value) {
-              setState(() {
-                _guardianRelationship = value;
-              });
-            },
+            onChanged: _isResumingDraft
+                ? null
+                : (value) {
+                    setState(() {
+                      _guardianRelationship = value;
+                    });
+                  },
             validator: (value) {
               if (_requiresGuardianInfo() && (value == null || value.isEmpty)) {
                 return 'Please select relationship to student';
@@ -884,6 +1279,7 @@ class _BaseEnrollmentScreenState extends State<BaseEnrollmentScreen> {
           const SizedBox(height: 16),
           TextFormField(
             controller: _guardianContactController,
+            readOnly: _isResumingDraft,
             keyboardType: TextInputType.phone,
             decoration: _buildInputDecoration(
               'Guardian Contact Number',
@@ -899,6 +1295,7 @@ class _BaseEnrollmentScreenState extends State<BaseEnrollmentScreen> {
           const SizedBox(height: 16),
           TextFormField(
             controller: _guardianAddressController,
+            readOnly: _isResumingDraft,
             decoration: _buildInputDecoration('Guardian Address', Icons.home),
             validator: (value) {
               if (_requiresGuardianInfo() && (value == null || value.isEmpty)) {
@@ -906,6 +1303,169 @@ class _BaseEnrollmentScreenState extends State<BaseEnrollmentScreen> {
               }
               return null;
             },
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildStudentHistorySection() {
+    return Container(
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(12),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.grey.withOpacity(0.1),
+            blurRadius: 4,
+            offset: const Offset(0, 2),
+          ),
+        ],
+      ),
+      child: Column(
+        children: [
+          if (widget.studentType == EnrollmentStudentType.transferee) ...[
+            TextFormField(
+              controller: _previousSchoolNameController,
+              readOnly: _isResumingDraft,
+              decoration: _buildInputDecoration(
+                'Previous School Name',
+                Icons.school_outlined,
+              ),
+              validator: (value) => value == null || value.trim().isEmpty
+                  ? 'Enter your previous school name'
+                  : null,
+            ),
+            const SizedBox(height: 14),
+            TextFormField(
+              controller: _previousSchoolAddressController,
+              readOnly: _isResumingDraft,
+              decoration: _buildInputDecoration(
+                'Previous School Address',
+                Icons.location_on_outlined,
+              ),
+              validator: (value) => value == null || value.trim().isEmpty
+                  ? 'Enter your previous school address'
+                  : null,
+            ),
+            const SizedBox(height: 14),
+            TextFormField(
+              controller: _previousProgramController,
+              readOnly: _isResumingDraft,
+              decoration: _buildInputDecoration(
+                'Previous Program / Course',
+                Icons.menu_book_outlined,
+              ),
+              validator: (value) => value == null || value.trim().isEmpty
+                  ? 'Enter your previous program'
+                  : null,
+            ),
+            const SizedBox(height: 14),
+            DropdownButtonFormField<int>(
+              initialValue: _previousYearLevel,
+              decoration: _buildInputDecoration(
+                'Previous Year Level',
+                Icons.stairs_outlined,
+              ),
+              items: List.generate(
+                4,
+                (index) => DropdownMenuItem(
+                  value: index + 1,
+                  child: Text('Year ${index + 1}'),
+                ),
+              ),
+              onChanged: _isResumingDraft
+                  ? null
+                  : (value) => setState(() => _previousYearLevel = value),
+              validator: (value) =>
+                  value == null ? 'Select your previous year level' : null,
+            ),
+            const SizedBox(height: 14),
+            DropdownButtonFormField<int>(
+              initialValue: _applicationYearLevel,
+              decoration: _buildInputDecoration(
+                'Applying Year Level',
+                Icons.stairs,
+              ),
+              items: List.generate(
+                4,
+                (index) => DropdownMenuItem(
+                  value: index + 1,
+                  child: Text('Year ${index + 1}'),
+                ),
+              ),
+              onChanged: _isResumingDraft
+                  ? null
+                  : (value) {
+                      if (value != null) {
+                        setState(() => _applicationYearLevel = value);
+                      }
+                    },
+            ),
+          ] else ...[
+            TextFormField(
+              controller: _highSchoolNameController,
+              readOnly: _isResumingDraft,
+              decoration: _buildInputDecoration(
+                'High School Name',
+                Icons.school_outlined,
+              ),
+              validator: (value) => value == null || value.trim().isEmpty
+                  ? 'Enter your high school name'
+                  : null,
+            ),
+            const SizedBox(height: 14),
+            TextFormField(
+              controller: _highSchoolAddressController,
+              readOnly: _isResumingDraft,
+              decoration: _buildInputDecoration(
+                'High School Address',
+                Icons.location_on_outlined,
+              ),
+              validator: (value) => value == null || value.trim().isEmpty
+                  ? 'Enter your high school address'
+                  : null,
+            ),
+            const SizedBox(height: 14),
+            TextFormField(
+              controller: _graduationYearController,
+              readOnly: _isResumingDraft,
+              keyboardType: TextInputType.number,
+              decoration: _buildInputDecoration(
+                'Graduation Year',
+                Icons.calendar_today_outlined,
+              ),
+              validator: (value) {
+                final year = int.tryParse(value?.trim() ?? '');
+                if (year == null ||
+                    year < 1900 ||
+                    year > DateTime.now().toUtc().year) {
+                  return 'Enter a valid graduation year';
+                }
+                return null;
+              },
+            ),
+          ],
+          const SizedBox(height: 14),
+          DropdownButtonFormField<int>(
+            initialValue: _applicationSemester,
+            decoration: _buildInputDecoration(
+              'Enrollment Semester',
+              Icons.event_note_outlined,
+            ),
+            items: const [
+              DropdownMenuItem(value: 1, child: Text('1st Semester')),
+              DropdownMenuItem(value: 2, child: Text('2nd Semester')),
+              DropdownMenuItem(value: 3, child: Text('Summer')),
+            ],
+            onChanged: _isResumingDraft
+                ? null
+                : (value) {
+                    if (value != null) {
+                      setState(() => _applicationSemester = value);
+                    }
+                  },
           ),
         ],
       ),
@@ -938,11 +1498,13 @@ class _BaseEnrollmentScreenState extends State<BaseEnrollmentScreen> {
                 child: Text(program, overflow: TextOverflow.ellipsis),
               );
             }).toList(),
-            onChanged: (value) {
-              setState(() {
-                _selectedProgram = value;
-              });
-            },
+            onChanged: _isResumingDraft
+                ? null
+                : (value) {
+                    setState(() {
+                      _selectedProgram = value;
+                    });
+                  },
             validator: (value) => value == null || value.isEmpty
                 ? 'Please select a program'
                 : null,
@@ -961,11 +1523,13 @@ class _BaseEnrollmentScreenState extends State<BaseEnrollmentScreen> {
                 child: Text(_getScheduleDisplay(schedule)),
               );
             }).toList(),
-            onChanged: (value) {
-              setState(() {
-                _preferredSchedule = value!;
-              });
-            },
+            onChanged: _isResumingDraft
+                ? null
+                : (value) {
+                    setState(() {
+                      _preferredSchedule = value!;
+                    });
+                  },
           ),
         ],
       ),

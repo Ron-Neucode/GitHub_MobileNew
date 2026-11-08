@@ -8,6 +8,7 @@ import 'package:provider/provider.dart';
 import '../../config/api_config.dart';
 import '../../providers/auth_provider.dart';
 import '../auth/login_screen.dart';
+import '../classes/student_class_screen.dart';
 import '../dashboard/appointment_screen.dart';
 import '../enrollment/enrollment_screen.dart';
 import '../notifications/notification_screen.dart';
@@ -95,14 +96,8 @@ class _DashboardScreenState extends State<DashboardScreen>
           .get(Uri.parse(url), headers: headers)
           .timeout(const Duration(seconds: 8));
 
-      debugPrint('Dashboard GET: $url');
-      debugPrint('Dashboard status: ${response.statusCode}');
-      debugPrint('Dashboard body: ${response.body}');
-
       return response;
     } catch (e) {
-      debugPrint('Dashboard request failed: $url');
-      debugPrint('Dashboard error: $e');
       return null;
     }
   }
@@ -387,22 +382,6 @@ class _DashboardScreenState extends State<DashboardScreen>
     }
   }
 
-  String _friendlyAppointmentStatus(String? status) {
-    switch (status?.trim().toLowerCase()) {
-      case 'scheduled':
-        return 'Appointment Scheduled';
-      case 'paymentconfirmed':
-      case 'payment confirmed':
-        return 'Payment Confirmed';
-      case 'completed':
-        return 'Enrollment Completed';
-      case 'cancelled':
-        return 'Appointment Cancelled';
-      default:
-        return status == null || status.isEmpty ? 'No Appointment Yet' : status;
-    }
-  }
-
   String _statusLabel(String status) {
     switch (status.trim().toLowerCase()) {
       case 'scheduled':
@@ -684,6 +663,7 @@ class _DashboardScreenState extends State<DashboardScreen>
           ),
           const EnrollmentScreen(),
           const StudyLoadScreen(),
+          const StudentClassScreen(),
           const ResourceScreen(),
           const AppointmentScreen(),
         ],
@@ -739,6 +719,11 @@ class _DashboardScreenState extends State<DashboardScreen>
                 label: 'Study Load',
               ),
               BottomNavigationBarItem(
+                icon: Icon(Icons.class_outlined),
+                activeIcon: Icon(Icons.class_),
+                label: 'My Classes',
+              ),
+              BottomNavigationBarItem(
                 icon: Icon(Icons.article_outlined),
                 activeIcon: Icon(Icons.article),
                 label: 'Resources',
@@ -763,7 +748,20 @@ class _DashboardScreenState extends State<DashboardScreen>
           color: Colors.white,
           onSelected: (value) async {
             if (value == 'edit_profile') {
-              _showEditProfileDialog(context, authProvider);
+              final loaded = await authProvider.refreshProfile();
+              if (!context.mounted) return;
+              if (loaded) {
+                await _showEditProfileDialog(context, authProvider);
+              } else {
+                ScaffoldMessenger.of(context).showSnackBar(
+                  SnackBar(
+                    content: Text(
+                      authProvider.errorMessage ??
+                          'Could not load your profile.',
+                    ),
+                  ),
+                );
+              }
             } else if (value == 'logout') {
               await authProvider.logout();
 
@@ -819,20 +817,152 @@ class _DashboardScreenState extends State<DashboardScreen>
     );
   }
 
-  void _showEditProfileDialog(BuildContext context, AuthProvider authProvider) {
-    showDialog(
+  Future<void> _showEditProfileDialog(
+    BuildContext context,
+    AuthProvider authProvider,
+  ) async {
+    final nameParts = (authProvider.fullName ?? '').trim().split(
+      RegExp(r'\s+'),
+    );
+    final firstNameController = TextEditingController(
+      text:
+          authProvider.firstName ??
+          (nameParts.isEmpty || nameParts.first.isEmpty ? '' : nameParts.first),
+    );
+    final lastNameController = TextEditingController(
+      text:
+          authProvider.lastName ??
+          (nameParts.length > 1 ? nameParts.skip(1).join(' ') : ''),
+    );
+    final phoneController = TextEditingController(
+      text: authProvider.phoneNumber ?? '',
+    );
+    final addressController = TextEditingController(
+      text: authProvider.address ?? '',
+    );
+    DateTime? birthDate = authProvider.birthDate;
+    var saving = false;
+
+    final saved = await showDialog<bool>(
       context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('Edit Profile'),
-        content: const Text('Edit profile functionality coming soon!'),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context),
-            child: const Text('OK'),
+      builder: (dialogContext) => StatefulBuilder(
+        builder: (context, setDialogState) => AlertDialog(
+          title: const Text('Edit Profile'),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                TextField(
+                  controller: firstNameController,
+                  decoration: const InputDecoration(labelText: 'First name'),
+                ),
+                TextField(
+                  controller: lastNameController,
+                  decoration: const InputDecoration(labelText: 'Last name'),
+                ),
+                TextField(
+                  controller: phoneController,
+                  keyboardType: TextInputType.phone,
+                  decoration: const InputDecoration(labelText: 'Phone number'),
+                ),
+                TextField(
+                  controller: addressController,
+                  decoration: const InputDecoration(labelText: 'Address'),
+                ),
+                const SizedBox(height: 8),
+                TextButton.icon(
+                  onPressed: saving
+                      ? null
+                      : () async {
+                          final selected = await showDatePicker(
+                            context: context,
+                            initialDate:
+                                birthDate ??
+                                DateTime.now().subtract(
+                                  const Duration(days: 365 * 18),
+                                ),
+                            firstDate: DateTime(1900),
+                            lastDate: DateTime.now(),
+                          );
+                          if (selected != null) {
+                            setDialogState(() => birthDate = selected);
+                          }
+                        },
+                  icon: const Icon(Icons.calendar_today),
+                  label: Text(
+                    birthDate == null
+                        ? 'Select birth date'
+                        : '${birthDate!.month}/${birthDate!.day}/${birthDate!.year}',
+                  ),
+                ),
+              ],
+            ),
           ),
-        ],
+          actions: [
+            TextButton(
+              onPressed: saving
+                  ? null
+                  : () => Navigator.pop(dialogContext, false),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              onPressed: saving
+                  ? null
+                  : () async {
+                      if (firstNameController.text.trim().isEmpty ||
+                          lastNameController.text.trim().isEmpty) {
+                        ScaffoldMessenger.of(dialogContext).showSnackBar(
+                          const SnackBar(
+                            content: Text('First and last names are required.'),
+                          ),
+                        );
+                        return;
+                      }
+                      if (birthDate == null) {
+                        ScaffoldMessenger.of(dialogContext).showSnackBar(
+                          const SnackBar(
+                            content: Text('Select your birth date.'),
+                          ),
+                        );
+                        return;
+                      }
+                      setDialogState(() => saving = true);
+                      final success = await authProvider.updateProfile(
+                        firstName: firstNameController.text,
+                        lastName: lastNameController.text,
+                        phoneNumber: phoneController.text,
+                        address: addressController.text,
+                        birthDate: birthDate!,
+                      );
+                      if (success && dialogContext.mounted) {
+                        Navigator.pop(dialogContext, true);
+                      } else if (dialogContext.mounted) {
+                        setDialogState(() => saving = false);
+                        ScaffoldMessenger.of(dialogContext).showSnackBar(
+                          SnackBar(
+                            content: Text(
+                              authProvider.errorMessage ??
+                                  'Profile update failed.',
+                            ),
+                          ),
+                        );
+                      }
+                    },
+              child: Text(saving ? 'Saving...' : 'Save'),
+            ),
+          ],
+        ),
       ),
     );
+    firstNameController.dispose();
+    lastNameController.dispose();
+    phoneController.dispose();
+    addressController.dispose();
+    if (saved == true && context.mounted) {
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(const SnackBar(content: Text('Profile updated.')));
+    }
   }
 
   Widget _buildAccountHeader(AuthProvider authProvider) {
