@@ -7,24 +7,50 @@ import 'package:url_launcher/url_launcher.dart';
 
 import '../../config/api_config.dart';
 import '../../providers/auth_provider.dart';
+import '../../services/data_sync_service.dart';
+import '../../theme/app_theme.dart';
 
 class ResourceScreen extends StatefulWidget {
-  const ResourceScreen({super.key});
+  final bool showAppBar;
+  final bool isActive;
+
+  const ResourceScreen({
+    super.key,
+    this.showAppBar = true,
+    this.isActive = true,
+  });
 
   @override
   State<ResourceScreen> createState() => _ResourceScreenState();
 }
 
-class _ResourceScreenState extends State<ResourceScreen> {
+class _ResourceScreenState extends State<ResourceScreen>
+    with DataSyncAware<ResourceScreen> {
   bool _isLoading = true;
   bool _isForbidden = false;
   String? _errorMessage;
   List<Map<String, dynamic>> _resources = [];
 
   @override
+  bool get isDataSyncActive => widget.isActive;
+
+  @override
+  void onDataSync() {
+    if (!_isLoading) _loadResources();
+  }
+
+  @override
   void initState() {
     super.initState();
-    _loadResources();
+    if (widget.isActive) _loadResources();
+  }
+
+  @override
+  void didUpdateWidget(covariant ResourceScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.isActive && !oldWidget.isActive) {
+      _loadResources();
+    }
   }
 
   Future<void> _loadResources() async {
@@ -155,7 +181,7 @@ class _ResourceScreenState extends State<ResourceScreen> {
     switch (type.toLowerCase()) {
       case 'exam':
       case 'lms exam':
-        return const Color(0xFF1E63B6);
+        return AppColors.cerulean;
       case 'quiz':
       case 'lms quiz':
         return const Color(0xFF16A34A);
@@ -224,35 +250,23 @@ class _ResourceScreenState extends State<ResourceScreen> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      body: Container(
-        decoration: const BoxDecoration(
-          gradient: LinearGradient(
-            begin: Alignment.topCenter,
-            end: Alignment.bottomCenter,
-            colors: [Color(0xFF3F7ED8), Color(0xFF8EC7FF), Color(0xFFD6ECFF)],
-          ),
-        ),
-        child: Scaffold(
-          backgroundColor: Colors.transparent,
-          appBar: AppBar(
-            title: const Text('Resources'),
-            backgroundColor: Colors.blue[700],
-            foregroundColor: Colors.white,
-            elevation: 0,
-            automaticallyImplyLeading: false,
-          ),
-          body: RefreshIndicator(
-            onRefresh: _loadResources,
-            child: ListView(
-              physics: const AlwaysScrollableScrollPhysics(),
-              padding: const EdgeInsets.all(16),
-              children: [
-                _buildHeader(),
-                const SizedBox(height: 16),
-                _buildLmsContent(),
-              ],
-            ),
-          ),
+      backgroundColor: AppColors.canvas,
+      appBar: widget.showAppBar
+          ? AppBar(
+              title: const Text('Resources'),
+              automaticallyImplyLeading: false,
+            )
+          : null,
+      body: RefreshIndicator(
+        onRefresh: _loadResources,
+        child: ListView(
+          physics: const AlwaysScrollableScrollPhysics(),
+          padding: const EdgeInsets.all(16),
+          children: [
+            _buildHeader(),
+            const SizedBox(height: 16),
+            _buildLmsContent(),
+          ],
         ),
       ),
     );
@@ -263,11 +277,11 @@ class _ResourceScreenState extends State<ResourceScreen> {
       width: double.infinity,
       padding: const EdgeInsets.all(18),
       decoration: BoxDecoration(
-        color: Colors.white.withOpacity(0.92),
+        color: Colors.white.withValues(alpha: 0.92),
         borderRadius: BorderRadius.circular(18),
         boxShadow: [
           BoxShadow(
-            color: Colors.black.withOpacity(0.08),
+            color: Colors.black.withValues(alpha: 0.08),
             blurRadius: 12,
             offset: const Offset(0, 4),
           ),
@@ -466,14 +480,14 @@ class _ResourceScreenState extends State<ResourceScreen> {
         width: double.infinity,
         padding: const EdgeInsets.all(18),
         decoration: BoxDecoration(
-          color: Colors.white.withOpacity(0.94),
+          color: Colors.white.withValues(alpha: 0.94),
           borderRadius: BorderRadius.circular(18),
           border: Border.all(color: const Color(0xFFE6EEF8)),
         ),
         child: Row(
           children: [
             CircleAvatar(
-              backgroundColor: color.withOpacity(0.18),
+              backgroundColor: color.withValues(alpha: 0.18),
               child: Icon(icon, color: color),
             ),
             const SizedBox(width: 14),
@@ -506,12 +520,12 @@ class _ResourceScreenState extends State<ResourceScreen> {
       width: double.infinity,
       padding: const EdgeInsets.all(18),
       decoration: BoxDecoration(
-        color: Colors.white.withOpacity(0.96),
+        color: Colors.white.withValues(alpha: 0.96),
         borderRadius: BorderRadius.circular(18),
-        border: Border.all(color: color.withOpacity(0.25)),
+        border: Border.all(color: color.withValues(alpha: 0.25)),
         boxShadow: [
           BoxShadow(
-            color: Colors.black.withOpacity(0.07),
+            color: Colors.black.withValues(alpha: 0.07),
             blurRadius: 12,
             offset: const Offset(0, 4),
           ),

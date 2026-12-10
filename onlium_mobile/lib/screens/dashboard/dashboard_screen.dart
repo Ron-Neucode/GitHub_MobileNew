@@ -7,13 +7,14 @@ import 'package:provider/provider.dart';
 
 import '../../config/api_config.dart';
 import '../../providers/auth_provider.dart';
+import '../../services/data_sync_service.dart';
 import '../auth/login_screen.dart';
-import '../classes/student_class_screen.dart';
 import '../dashboard/appointment_screen.dart';
-import '../enrollment/enrollment_screen.dart';
+import '../enrollment/enrollment_access_screen.dart';
+import '../learning/learning_hub_screen.dart';
 import '../notifications/notification_screen.dart';
-import '../resources/resource_screen.dart';
 import '../study_load/study_load_screen.dart';
+import '../../theme/app_theme.dart';
 
 class DashboardScreen extends StatefulWidget {
   const DashboardScreen({super.key});
@@ -23,9 +24,29 @@ class DashboardScreen extends StatefulWidget {
 }
 
 class _DashboardScreenState extends State<DashboardScreen>
-    with WidgetsBindingObserver {
-  int _currentIndex = 0;
+    with
+        WidgetsBindingObserver,
+        RestorationMixin,
+        DataSyncAware<DashboardScreen> {
+  final RestorableInt _currentIndexState = RestorableInt(0);
+  int get _currentIndex => _currentIndexState.value;
+  set _currentIndex(int value) => _currentIndexState.value = value;
+
+  @override
+  String? get restorationId => 'dashboard_screen';
+
+  @override
+  void restoreState(RestorationBucket? oldBucket, bool initialRestore) {
+    registerForRestoration(_currentIndexState, 'selected_tab');
+  }
+
   Timer? _refreshTimer;
+
+  @override
+  bool get isDataSyncActive => _currentIndex == 0;
+
+  @override
+  void onDataSync() => _loadDashboardSummary(showLoading: false);
 
   bool _isLoadingSummary = true;
   String? _summaryError;
@@ -59,6 +80,7 @@ class _DashboardScreenState extends State<DashboardScreen>
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     _refreshTimer?.cancel();
+    _currentIndexState.dispose();
     super.dispose();
   }
 
@@ -273,11 +295,12 @@ class _DashboardScreenState extends State<DashboardScreen>
       _latestAppointmentStatus.toLowerCase() == 'completed';
 
   bool get _hasCompletedApplication {
-    final status = _latestApplicationStatus.toLowerCase();
-
-    return status == 'approved' ||
-        status == 'completed' ||
-        status == 'enrolled';
+    return _applications.any((application) {
+      final status = application['status']?.toString().trim().toLowerCase();
+      return status == 'approved' ||
+          status == 'completed' ||
+          status == 'enrolled';
+    });
   }
 
   bool get _isEnrolled => _hasCompletedAppointment || _hasCompletedApplication;
@@ -310,15 +333,9 @@ class _DashboardScreenState extends State<DashboardScreen>
   String get _enrollmentProgressText {
     if (_isLoadingSummary) return 'Loading enrollment status...';
 
-    final appStatus = _latestApplicationStatus.toLowerCase();
     final appointmentStatus = _latestAppointmentStatus.toLowerCase();
 
-    if (appointmentStatus == 'completed' ||
-        appStatus == 'approved' ||
-        appStatus == 'completed' ||
-        appStatus == 'enrolled') {
-      return 'Enrollment Completed';
-    }
+    if (_isEnrolled) return 'Enrollment Completed';
 
     if (appointmentStatus == 'scheduled') {
       return 'Appointment Scheduled';
@@ -502,7 +519,7 @@ class _DashboardScreenState extends State<DashboardScreen>
                 _latestApplication!['createdAt'],
           ),
           icon: _isEnrolled ? Icons.school : Icons.assignment,
-          iconColor: _isEnrolled ? Colors.green : Colors.blue,
+          iconColor: _isEnrolled ? Colors.green : AppColors.cerulean,
         ),
       );
     }
@@ -585,7 +602,7 @@ class _DashboardScreenState extends State<DashboardScreen>
               AppBar(
                 title: const Text('Bulletin Board'),
                 automaticallyImplyLeading: false,
-                backgroundColor: Colors.blue[700],
+                backgroundColor: AppColors.cerulean,
                 foregroundColor: Colors.white,
                 actions: [
                   IconButton(
@@ -657,85 +674,55 @@ class _DashboardScreenState extends State<DashboardScreen>
         children: [
           _HomeTab(
             key: ValueKey(
-              '${_isLoadingSummary}_${_latestAppointmentStatus}_${_latestApplicationStatus}_${_unreadNotificationCount}',
+              '${_isLoadingSummary}_${_latestAppointmentStatus}_${_latestApplicationStatus}_$_unreadNotificationCount',
             ),
             parentState: this,
           ),
-          const EnrollmentScreen(),
-          const StudyLoadScreen(),
-          const StudentClassScreen(),
-          const ResourceScreen(),
-          const AppointmentScreen(),
+          EnrollmentAccessScreen(isActive: _currentIndex == 1),
+          StudyLoadScreen(isActive: _currentIndex == 2),
+          LearningHubScreen(isActive: _currentIndex == 3),
+          AppointmentScreen(isActive: _currentIndex == 4),
         ],
       ),
-      bottomNavigationBar: Container(
-        decoration: BoxDecoration(
-          color: Colors.white,
-          boxShadow: [
-            BoxShadow(
-              color: Colors.black.withOpacity(0.1),
-              blurRadius: 10,
-              offset: const Offset(0, -4),
-            ),
-          ],
-        ),
-        child: SafeArea(
-          child: BottomNavigationBar(
-            currentIndex: _currentIndex,
-            onTap: (index) {
-              setState(() => _currentIndex = index);
+      bottomNavigationBar: NavigationBar(
+        selectedIndex: _currentIndex,
+        onDestinationSelected: (index) {
+          setState(() => _currentIndex = index);
 
-              if (index == 0) {
-                WidgetsBinding.instance.addPostFrameCallback((_) {
-                  if (!mounted) return;
-                  _loadDashboardSummary(showLoading: false);
-                });
-              }
-            },
-            type: BottomNavigationBarType.fixed,
-            backgroundColor: Colors.white,
-            selectedItemColor: const Color(0xFF1E63B6),
-            unselectedItemColor: Colors.grey[500],
-            selectedLabelStyle: const TextStyle(
-              fontWeight: FontWeight.bold,
-              fontSize: 11,
-            ),
-            unselectedLabelStyle: const TextStyle(fontSize: 10),
-            elevation: 0,
-            items: const [
-              BottomNavigationBarItem(
-                icon: Icon(Icons.home_outlined),
-                activeIcon: Icon(Icons.home),
-                label: 'Home',
-              ),
-              BottomNavigationBarItem(
-                icon: Icon(Icons.assignment_outlined),
-                activeIcon: Icon(Icons.assignment),
-                label: 'Enrollment',
-              ),
-              BottomNavigationBarItem(
-                icon: Icon(Icons.school_outlined),
-                activeIcon: Icon(Icons.school),
-                label: 'Study Load',
-              ),
-              BottomNavigationBarItem(
-                icon: Icon(Icons.class_outlined),
-                activeIcon: Icon(Icons.class_),
-                label: 'My Classes',
-              ),
-              BottomNavigationBarItem(
-                icon: Icon(Icons.article_outlined),
-                activeIcon: Icon(Icons.article),
-                label: 'Resources',
-              ),
-              BottomNavigationBarItem(
-                icon: Icon(Icons.calendar_today_outlined),
-                activeIcon: Icon(Icons.calendar_today),
-                label: 'Appointments',
-              ),
-            ],
+          if (index == 0) {
+            WidgetsBinding.instance.addPostFrameCallback((_) {
+              if (!mounted) return;
+              _loadDashboardSummary(showLoading: false);
+            });
+          }
+        },
+        destinations: const [
+          NavigationDestination(
+            icon: Icon(Icons.home_outlined),
+            selectedIcon: Icon(Icons.home_rounded),
+            label: 'Home',
           ),
-        ),
+          NavigationDestination(
+            icon: Icon(Icons.assignment_outlined),
+            selectedIcon: Icon(Icons.assignment_rounded),
+            label: 'Enrollment',
+          ),
+          NavigationDestination(
+            icon: Icon(Icons.fact_check_outlined),
+            selectedIcon: Icon(Icons.fact_check_rounded),
+            label: 'Study Load',
+          ),
+          NavigationDestination(
+            icon: Icon(Icons.menu_book_outlined),
+            selectedIcon: Icon(Icons.menu_book_rounded),
+            label: 'Learning',
+          ),
+          NavigationDestination(
+            icon: Icon(Icons.event_outlined),
+            selectedIcon: Icon(Icons.event_rounded),
+            label: 'Appointments',
+          ),
+        ],
       ),
     );
   }
@@ -744,8 +731,11 @@ class _DashboardScreenState extends State<DashboardScreen>
     return Row(
       children: [
         PopupMenuButton<String>(
-          icon: const Icon(Icons.menu, color: Colors.white),
+          icon: const Icon(Icons.menu_rounded, color: AppColors.deepCerulean),
           color: Colors.white,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(16),
+          ),
           onSelected: (value) async {
             if (value == 'edit_profile') {
               final loaded = await authProvider.refreshProfile();
@@ -778,7 +768,7 @@ class _DashboardScreenState extends State<DashboardScreen>
               value: 'edit_profile',
               child: Row(
                 children: [
-                  Icon(Icons.edit, color: Color(0xFF1E63B6)),
+                  Icon(Icons.edit, color: AppColors.cerulean),
                   SizedBox(width: 12),
                   Text('Edit Profile'),
                 ],
@@ -799,8 +789,8 @@ class _DashboardScreenState extends State<DashboardScreen>
         const SizedBox(width: 4),
         const CircleAvatar(
           radius: 20,
-          backgroundColor: Colors.white,
-          child: Icon(Icons.school, color: Color(0xFF1E4A8A), size: 24),
+          backgroundColor: AppColors.paleCerulean,
+          child: Icon(Icons.school, color: AppColors.deepCerulean, size: 24),
         ),
         const SizedBox(width: 12),
         const Expanded(
@@ -808,8 +798,8 @@ class _DashboardScreenState extends State<DashboardScreen>
             'Dashboard',
             style: TextStyle(
               fontSize: 21,
-              fontWeight: FontWeight.w600,
-              color: Colors.white,
+              fontWeight: FontWeight.w700,
+              color: AppColors.ink,
             ),
           ),
         ),
@@ -976,13 +966,13 @@ class _DashboardScreenState extends State<DashboardScreen>
       width: double.infinity,
       padding: const EdgeInsets.all(18),
       decoration: BoxDecoration(
-        color: Colors.white.withOpacity(0.95),
+        color: AppColors.surface,
         borderRadius: BorderRadius.circular(20),
         boxShadow: [
           BoxShadow(
-            color: Colors.black.withOpacity(0.10),
-            blurRadius: 10,
-            offset: const Offset(0, 4),
+            color: AppColors.deepCerulean.withValues(alpha: 0.06),
+            blurRadius: 18,
+            offset: const Offset(0, 6),
           ),
         ],
       ),
@@ -991,8 +981,12 @@ class _DashboardScreenState extends State<DashboardScreen>
         children: [
           CircleAvatar(
             radius: 28,
-            backgroundColor: const Color(0xFF1E63B6).withOpacity(0.12),
-            child: const Icon(Icons.person, color: Color(0xFF1E63B6), size: 30),
+            backgroundColor: AppColors.paleCerulean,
+            child: const Icon(
+              Icons.person,
+              color: AppColors.cerulean,
+              size: 30,
+            ),
           ),
           const SizedBox(width: 14),
           Expanded(
@@ -1003,7 +997,7 @@ class _DashboardScreenState extends State<DashboardScreen>
                   'Welcome',
                   style: TextStyle(
                     fontSize: 14,
-                    color: Colors.black54,
+                    color: AppColors.mutedInk,
                     fontWeight: FontWeight.w500,
                   ),
                 ),
@@ -1013,7 +1007,7 @@ class _DashboardScreenState extends State<DashboardScreen>
                   style: const TextStyle(
                     fontSize: 24,
                     fontWeight: FontWeight.bold,
-                    color: Color(0xFF1E4A8A),
+                    color: AppColors.deepCerulean,
                   ),
                 ),
                 const SizedBox(height: 8),
@@ -1023,7 +1017,7 @@ class _DashboardScreenState extends State<DashboardScreen>
                       'Student Status: ',
                       style: TextStyle(
                         fontSize: 14,
-                        color: Colors.black87,
+                        color: AppColors.ink,
                         fontWeight: FontWeight.w600,
                       ),
                     ),
@@ -1034,7 +1028,7 @@ class _DashboardScreenState extends State<DashboardScreen>
                           vertical: 5,
                         ),
                         decoration: BoxDecoration(
-                          color: statusColor.withOpacity(0.15),
+                          color: statusColor.withValues(alpha: 0.15),
                           borderRadius: BorderRadius.circular(14),
                         ),
                         child: Text(
@@ -1054,12 +1048,15 @@ class _DashboardScreenState extends State<DashboardScreen>
                 const SizedBox(height: 8),
                 Text(
                   'Enrollment Progress: $_enrollmentProgressText',
-                  style: const TextStyle(fontSize: 14, color: Colors.black87),
+                  style: const TextStyle(fontSize: 14, color: AppColors.ink),
                 ),
                 const SizedBox(height: 6),
                 Text(
                   authProvider.email ?? '',
-                  style: const TextStyle(fontSize: 14, color: Colors.black87),
+                  style: const TextStyle(
+                    fontSize: 14,
+                    color: AppColors.mutedInk,
+                  ),
                 ),
               ],
             ),
@@ -1079,15 +1076,9 @@ class _DashboardScreenState extends State<DashboardScreen>
     return Container(
       padding: const EdgeInsets.all(18),
       decoration: BoxDecoration(
-        color: const Color(0xFFF4E9D8),
+        color: AppColors.paleCerulean,
         borderRadius: BorderRadius.circular(20),
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withOpacity(0.10),
-            blurRadius: 10,
-            offset: const Offset(0, 4),
-          ),
-        ],
+        border: Border.all(color: AppColors.outline),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -1097,7 +1088,7 @@ class _DashboardScreenState extends State<DashboardScreen>
             style: const TextStyle(
               fontSize: 15,
               height: 1.45,
-              color: Color(0xFFB36A19),
+              color: AppColors.deepCerulean,
               fontWeight: FontWeight.w600,
             ),
           ),
@@ -1114,11 +1105,14 @@ class _DashboardScreenState extends State<DashboardScreen>
                 _loadDashboardSummary(showLoading: false);
               },
               iconAlignment: IconAlignment.end,
-              icon: const Icon(Icons.arrow_forward, color: Color(0xFFB36A19)),
+              icon: const Icon(
+                Icons.arrow_forward,
+                color: AppColors.deepCerulean,
+              ),
               label: const Text(
                 'View All',
                 style: TextStyle(
-                  color: Color(0xFFB36A19),
+                  color: AppColors.deepCerulean,
                   fontWeight: FontWeight.bold,
                 ),
               ),
@@ -1136,20 +1130,20 @@ class _DashboardScreenState extends State<DashboardScreen>
     return Container(
       padding: const EdgeInsets.all(18),
       decoration: BoxDecoration(
-        color: Colors.white.withOpacity(0.95),
+        color: AppColors.surface,
         borderRadius: BorderRadius.circular(20),
         boxShadow: [
           BoxShadow(
-            color: Colors.black.withOpacity(0.10),
-            blurRadius: 10,
-            offset: const Offset(0, 4),
+            color: AppColors.deepCerulean.withValues(alpha: 0.06),
+            blurRadius: 18,
+            offset: const Offset(0, 6),
           ),
         ],
       ),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          const Icon(Icons.campaign, color: Color(0xFF2A68B8), size: 28),
+          const Icon(Icons.campaign, color: AppColors.cerulean, size: 28),
           const SizedBox(width: 12),
           Expanded(
             child: Column(
@@ -1163,7 +1157,7 @@ class _DashboardScreenState extends State<DashboardScreen>
                         style: TextStyle(
                           fontSize: 18,
                           fontWeight: FontWeight.bold,
-                          color: Color(0xFF2A68B8),
+                          color: AppColors.deepCerulean,
                         ),
                       ),
                     ),
@@ -1177,7 +1171,7 @@ class _DashboardScreenState extends State<DashboardScreen>
                     style: TextStyle(
                       fontSize: 15,
                       height: 1.45,
-                      color: Color(0xFF2A68B8),
+                      color: AppColors.cerulean,
                       fontWeight: FontWeight.w500,
                     ),
                   )
@@ -1187,7 +1181,7 @@ class _DashboardScreenState extends State<DashboardScreen>
                     style: TextStyle(
                       fontSize: 15,
                       height: 1.45,
-                      color: Color(0xFF2A68B8),
+                      color: AppColors.deepCerulean,
                       fontWeight: FontWeight.w500,
                     ),
                   )
@@ -1197,7 +1191,7 @@ class _DashboardScreenState extends State<DashboardScreen>
                     style: const TextStyle(
                       fontSize: 16,
                       fontWeight: FontWeight.bold,
-                      color: Color(0xFF2A68B8),
+                      color: AppColors.deepCerulean,
                     ),
                   ),
                   const SizedBox(height: 6),
@@ -1206,7 +1200,7 @@ class _DashboardScreenState extends State<DashboardScreen>
                     style: const TextStyle(
                       fontSize: 15,
                       height: 1.45,
-                      color: Color(0xFF2A68B8),
+                      color: AppColors.deepCerulean,
                       fontWeight: FontWeight.w500,
                     ),
                   ),
@@ -1218,12 +1212,12 @@ class _DashboardScreenState extends State<DashboardScreen>
                       iconAlignment: IconAlignment.end,
                       icon: const Icon(
                         Icons.arrow_forward,
-                        color: Color(0xFF2A68B8),
+                        color: AppColors.deepCerulean,
                       ),
                       label: const Text(
                         'View All',
                         style: TextStyle(
-                          color: Color(0xFF2A68B8),
+                          color: AppColors.deepCerulean,
                           fontWeight: FontWeight.bold,
                         ),
                       ),
@@ -1250,13 +1244,13 @@ class _DashboardScreenState extends State<DashboardScreen>
       width: double.infinity,
       padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
-        color: Colors.white.withOpacity(0.96),
+        color: AppColors.surface,
         borderRadius: BorderRadius.circular(18),
         boxShadow: [
           BoxShadow(
-            color: Colors.black.withOpacity(0.08),
-            blurRadius: 8,
-            offset: const Offset(0, 4),
+            color: AppColors.deepCerulean.withValues(alpha: 0.06),
+            blurRadius: 18,
+            offset: const Offset(0, 6),
           ),
         ],
       ),
@@ -1271,7 +1265,7 @@ class _DashboardScreenState extends State<DashboardScreen>
                 children: [
                   CircleAvatar(
                     radius: 24,
-                    backgroundColor: item.iconColor.withOpacity(0.12),
+                    backgroundColor: item.iconColor.withValues(alpha: 0.12),
                     child: Icon(item.icon, color: item.iconColor),
                   ),
                   const SizedBox(width: 12),
@@ -1284,7 +1278,7 @@ class _DashboardScreenState extends State<DashboardScreen>
                           style: const TextStyle(
                             fontSize: 17,
                             fontWeight: FontWeight.bold,
-                            color: Colors.black87,
+                            color: AppColors.ink,
                           ),
                         ),
                         const SizedBox(height: 4),
@@ -1292,7 +1286,7 @@ class _DashboardScreenState extends State<DashboardScreen>
                           item.subtitle,
                           style: TextStyle(
                             fontSize: 13,
-                            color: Colors.grey[700],
+                            color: AppColors.mutedInk,
                             height: 1.35,
                           ),
                         ),
@@ -1301,7 +1295,7 @@ class _DashboardScreenState extends State<DashboardScreen>
                           item.trailingText,
                           style: TextStyle(
                             fontSize: 12,
-                            color: Colors.grey[600],
+                            color: AppColors.mutedInk,
                           ),
                         ),
                       ],
@@ -1311,7 +1305,7 @@ class _DashboardScreenState extends State<DashboardScreen>
               ),
               if (index != items.length - 1) ...[
                 const SizedBox(height: 14),
-                Divider(color: Colors.grey.shade300),
+                const Divider(color: AppColors.outline),
                 const SizedBox(height: 14),
               ],
             ],
@@ -1364,18 +1358,7 @@ class _HomeTabState extends State<_HomeTab> {
     return Container(
       width: double.infinity,
       height: double.infinity,
-      decoration: const BoxDecoration(
-        gradient: LinearGradient(
-          begin: Alignment.topCenter,
-          end: Alignment.bottomCenter,
-          colors: [
-            Color(0xFF1E63B6),
-            Color(0xFF5F97D8),
-            Color(0xFF9CC8F5),
-            Color(0xFFD6ECFF),
-          ],
-        ),
-      ),
+      color: AppColors.canvas,
       child: SafeArea(
         child: RefreshIndicator(
           onRefresh: parent._loadDashboardSummary,
@@ -1395,7 +1378,7 @@ class _HomeTabState extends State<_HomeTab> {
                 style: TextStyle(
                   fontSize: 20,
                   fontWeight: FontWeight.bold,
-                  color: Colors.black87,
+                  color: AppColors.ink,
                 ),
               ),
               const SizedBox(height: 12),

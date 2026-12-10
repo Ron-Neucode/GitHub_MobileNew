@@ -187,6 +187,81 @@ class PortalService {
     String token,
   ) => _getList('instructor/announcements', token);
 
+  static Future<List<Map<String, dynamic>>> getInstructorIssueTickets(
+    String token,
+  ) => _getList('instructor/helpdesk/tickets', token);
+
+  static Future<Map<String, dynamic>> createInstructorIssueTicket(
+    String token, {
+    required String title,
+    required String description,
+    required String category,
+    required String priority,
+    required String location,
+  }) async {
+    final response = await http.post(
+      _uri('instructor/helpdesk/tickets'),
+      headers: _headers(token, json: true),
+      body: jsonEncode({
+        'title': title,
+        'description': description,
+        'category': category,
+        'priority': priority,
+        'location': location,
+      }),
+    );
+    _ensureSuccess(response);
+    final decoded = jsonDecode(response.body);
+    if (decoded is! Map || decoded['id'] == null) {
+      throw const PortalServiceException(
+        'The server returned an invalid issue report.',
+      );
+    }
+    return Map<String, dynamic>.from(decoded);
+  }
+
+  static Future<List<Map<String, dynamic>>> getInstructorIssueReplies(
+    String token,
+    String ticketId,
+  ) => _getList('instructor/helpdesk/tickets/$ticketId/replies', token);
+
+  static Future<Map<String, dynamic>> createInstructorIssueReply(
+    String token,
+    String ticketId, {
+    required String message,
+  }) => _sendJson(
+    'POST',
+    'instructor/helpdesk/tickets/$ticketId/replies',
+    token,
+    body: {'message': message},
+  );
+
+  static Future<List<Map<String, dynamic>>> getInstructorIssueNotifications(
+    String token,
+  ) => _getList('instructor/helpdesk/notifications', token);
+
+  static Future<void> markInstructorIssueNotificationRead(
+    String token,
+    String notificationId,
+  ) async {
+    await _sendJson(
+      'POST',
+      'instructor/helpdesk/notifications/$notificationId/read',
+      token,
+    );
+  }
+
+  static Future<String> createInstructorTicketDeskSession(String token) async {
+    final response = await _sendJson('POST', 'instructor/helpdesk/sso', token);
+    final ticketDeskToken = response['token']?.toString();
+    if (ticketDeskToken == null || ticketDeskToken.isEmpty) {
+      throw const PortalServiceException(
+        'The server returned an invalid TicketDesk sign-in.',
+      );
+    }
+    return ticketDeskToken;
+  }
+
   static Future<void> saveAnnouncement(
     String token, {
     String? id,
@@ -223,6 +298,7 @@ class PortalService {
     required String classId,
     required String title,
     required String description,
+    DateTime? dueDate,
     PlatformFile? file,
     String? url,
   }) async {
@@ -243,7 +319,13 @@ class PortalService {
           'This file type is not supported for class materials.',
         );
       }
-      if (file.size > 20 * 1024 * 1024) {
+      final fileSize = await file.length();
+      if (fileSize == null) {
+        throw const PortalServiceException(
+          'The selected file size could not be determined.',
+        );
+      }
+      if (fileSize > 20 * 1024 * 1024) {
         throw const PortalServiceException(
           'Class material files must be 20 MB or smaller.',
         );
@@ -265,13 +347,14 @@ class PortalService {
     )..headers.addAll(_headers(token));
     request.fields['title'] = title;
     request.fields['description'] = description;
+    if (dueDate != null) {
+      request.fields['dueDate'] =
+          '${dueDate.year.toString().padLeft(4, '0')}-'
+          '${dueDate.month.toString().padLeft(2, '0')}-'
+          '${dueDate.day.toString().padLeft(2, '0')}';
+    }
     if (file != null) {
-      final bytes = file.bytes;
-      if (bytes == null) {
-        throw const PortalServiceException(
-          'The selected file could not be read.',
-        );
-      }
+      final bytes = await file.readAsBytes();
       request.files.add(
         http.MultipartFile.fromBytes('file', bytes, filename: file.name),
       );
@@ -335,17 +418,18 @@ class PortalService {
     if (!const {'jpg', 'jpeg', 'png', 'pdf'}.contains(extension)) {
       throw const PortalServiceException('Choose a JPG, PNG, or PDF receipt.');
     }
-    if (file.size > 5 * 1024 * 1024) {
+    final fileSize = await file.length();
+    if (fileSize == null) {
+      throw const PortalServiceException(
+        'The selected receipt size could not be determined.',
+      );
+    }
+    if (fileSize > 5 * 1024 * 1024) {
       throw const PortalServiceException(
         'Receipt files must be 5 MB or smaller.',
       );
     }
-    final bytes = file.bytes;
-    if (bytes == null) {
-      throw const PortalServiceException(
-        'The selected receipt could not be read.',
-      );
-    }
+    final bytes = await file.readAsBytes();
 
     final request = http.MultipartRequest(
       'POST',

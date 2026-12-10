@@ -5,8 +5,17 @@ plugins {
     id("dev.flutter.flutter-gradle-plugin")
 }
 
+import java.io.FileInputStream
+import java.util.Properties
+
+val keyPropertiesFile = rootProject.file("key.properties")
+val keyProperties = Properties()
+if (keyPropertiesFile.exists()) {
+    keyProperties.load(FileInputStream(keyPropertiesFile))
+}
+
 android {
-    namespace = "com.example.onlium_mobile"
+    namespace = "com.onlium.mobile"
     compileSdk = flutter.compileSdkVersion
     ndkVersion = flutter.ndkVersion
 
@@ -20,10 +29,7 @@ android {
     }
 
     defaultConfig {
-        // TODO: Specify your own unique Application ID (https://developer.android.com/studio/build/application-id.html).
-        applicationId = "com.example.onlium_mobile"
-        // You can update the following values to match your application needs.
-        // For more information, see: https://flutter.dev/to/review-gradle-config.
+        applicationId = "com.onlium.mobile"
         minSdk = flutter.minSdkVersion
         targetSdk = flutter.targetSdkVersion
         versionCode = flutter.versionCode
@@ -32,9 +38,30 @@ android {
 
     buildTypes {
         release {
-            // TODO: Add your own signing config for the release build.
-            // Signing with the debug keys for now, so `flutter run --release` works.
-            signingConfig = signingConfigs.getByName("debug")
+            val isReleaseTask = gradle.startParameter.taskNames.any {
+                it.contains("release", ignoreCase = true)
+            }
+            if (isReleaseTask) {
+                val requiredKeys = listOf("storeFile", "storePassword", "keyPassword", "keyAlias")
+                val missingKeys = requiredKeys.filter { keyProperties.getProperty(it).isNullOrBlank() }
+                if (missingKeys.isNotEmpty()) {
+                    throw GradleException(
+                        "Missing release signing configuration: ${missingKeys.joinToString()}. " +
+                            "Create android/key.properties and provide a private release keystore."
+                    )
+                }
+            }
+
+            if (keyPropertiesFile.exists()) {
+                signingConfig = signingConfigs.create("release").apply {
+                    storeFile = file(keyProperties.getProperty("storeFile"))
+                    storePassword = keyProperties.getProperty("storePassword")
+                    keyAlias = keyProperties.getProperty("keyAlias")
+                    keyPassword = keyProperties.getProperty("keyPassword")
+                }
+            } else {
+                signingConfig = null
+            }
         }
     }
 }

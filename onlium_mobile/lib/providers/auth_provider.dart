@@ -2,8 +2,8 @@ import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
-import 'package:shared_preferences/shared_preferences.dart';
 import '../config/api_config.dart';
+import '../services/auth_session_storage.dart';
 
 class AuthProvider extends ChangeNotifier {
   static final String _baseUrl = ApiConfig.baseUrl;
@@ -44,19 +44,19 @@ class AuthProvider extends ChangeNotifier {
 
   Future<void> loadAuthData() async {
     try {
-      final prefs = await SharedPreferences.getInstance();
+      final session = await AuthSessionStorage.loadSession();
 
-      _token = prefs.getString('token');
-      _email = prefs.getString('email');
-      _fullName = prefs.getString('fullName');
-      _role = prefs.getString('role');
+      _token = session['token'];
+      _email = session['email'];
+      _fullName = session['fullName'];
+      _role = session['role'];
 
-      _firstName = prefs.getString('firstName');
-      _lastName = prefs.getString('lastName');
-      _phoneNumber = prefs.getString('phoneNumber');
-      _address = prefs.getString('address');
+      _firstName = session['firstName'];
+      _lastName = session['lastName'];
+      _phoneNumber = session['phoneNumber'];
+      _address = session['address'];
 
-      final birthDateString = prefs.getString('birthDate');
+      final birthDateString = session['birthDate'];
       _birthDate = birthDateString != null && birthDateString.isNotEmpty
           ? DateTime.tryParse(birthDateString)
           : null;
@@ -81,28 +81,17 @@ class AuthProvider extends ChangeNotifier {
     String? address,
     DateTime? birthDate,
   }) async {
-    final prefs = await SharedPreferences.getInstance();
-
-    await prefs.setString('token', token);
-    await prefs.setString('email', email);
-    await prefs.setString('fullName', fullName);
-    await prefs.setString('role', role);
-
-    if (firstName != null) {
-      await prefs.setString('firstName', firstName);
-    }
-    if (lastName != null) {
-      await prefs.setString('lastName', lastName);
-    }
-    if (phoneNumber != null) {
-      await prefs.setString('phoneNumber', phoneNumber);
-    }
-    if (address != null) {
-      await prefs.setString('address', address);
-    }
-    if (birthDate != null) {
-      await prefs.setString('birthDate', birthDate.toIso8601String());
-    }
+    await AuthSessionStorage.saveSession(
+      token: token,
+      email: email,
+      fullName: fullName,
+      role: role,
+      firstName: firstName,
+      lastName: lastName,
+      phoneNumber: phoneNumber,
+      address: address,
+      birthDate: birthDate?.toIso8601String(),
+    );
 
     _token = token;
     _email = email;
@@ -116,17 +105,7 @@ class AuthProvider extends ChangeNotifier {
   }
 
   Future<void> _clearSession() async {
-    final prefs = await SharedPreferences.getInstance();
-
-    await prefs.remove('token');
-    await prefs.remove('email');
-    await prefs.remove('fullName');
-    await prefs.remove('role');
-    await prefs.remove('firstName');
-    await prefs.remove('lastName');
-    await prefs.remove('phoneNumber');
-    await prefs.remove('address');
-    await prefs.remove('birthDate');
+    await AuthSessionStorage.clearSession();
 
     _token = null;
     _email = null;
@@ -368,17 +347,14 @@ class AuthProvider extends ChangeNotifier {
       ].where((part) => part != null && part.trim().isNotEmpty).join(' ');
       if (name.isNotEmpty) _fullName = name;
 
-      final prefs = await SharedPreferences.getInstance();
-      if (_firstName != null) await prefs.setString('firstName', _firstName!);
-      if (_lastName != null) await prefs.setString('lastName', _lastName!);
-      if (_phoneNumber != null) {
-        await prefs.setString('phoneNumber', _phoneNumber!);
-      }
-      if (_address != null) await prefs.setString('address', _address!);
-      if (_birthDate != null) {
-        await prefs.setString('birthDate', _birthDate!.toIso8601String());
-      }
-      if (name.isNotEmpty) await prefs.setString('fullName', name);
+      await AuthSessionStorage.saveProfile(
+        firstName: _firstName,
+        lastName: _lastName,
+        phoneNumber: _phoneNumber,
+        address: _address,
+        birthDate: _birthDate?.toIso8601String(),
+        fullName: name.isNotEmpty ? name : null,
+      );
       _errorMessage = null;
       notifyListeners();
       return true;

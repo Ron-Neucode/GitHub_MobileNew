@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
 
@@ -9,11 +10,17 @@ import 'package:provider/provider.dart';
 import '../../config/api_config.dart';
 import '../../models/enrollment.dart';
 import '../../providers/auth_provider.dart';
+import '../../theme/app_theme.dart';
 
 class ContinuingEnrollment extends StatefulWidget {
   final Map<String, dynamic>? existingDraft;
+  final Map<String, dynamic>? previousApplication;
 
-  const ContinuingEnrollment({super.key, this.existingDraft});
+  const ContinuingEnrollment({
+    super.key,
+    this.existingDraft,
+    this.previousApplication,
+  });
 
   @override
   State<ContinuingEnrollment> createState() => _ContinuingEnrollmentState();
@@ -23,6 +30,7 @@ class _ContinuingEnrollmentState extends State<ContinuingEnrollment> {
   final _formKey = GlobalKey<FormState>();
 
   String? _selectedYear;
+  int? _selectedSemester;
   String? _selectedProgram;
   Schedule _preferredSchedule = Schedule.morning;
   String? _selectedGender;
@@ -31,7 +39,20 @@ class _ContinuingEnrollmentState extends State<ContinuingEnrollment> {
   String? _clearanceFileName;
 
   bool _isLoading = false;
+  bool _isLoadingCurrentTerm = true;
+  bool _isAutoSaving = false;
+  bool _saveAgain = false;
+  String? _currentTermError;
+  String _draftSaveStatus = 'Changes save automatically.';
+  int? _nextYearLevel;
+  int? _nextSemester;
   String? _savedDraftId;
+  Timer? _autoSaveTimer;
+  Completer<void>? _autoSaveCompleter;
+  Future<void>? _personalInfoLoad;
+
+  Map<String, dynamic>? get _sourceApplication =>
+      widget.existingDraft ?? widget.previousApplication;
 
   final List<String> _availableYears = const [
     'First Year',
@@ -52,27 +73,415 @@ class _ContinuingEnrollmentState extends State<ContinuingEnrollment> {
   void initState() {
     super.initState();
     final draft = widget.existingDraft;
-    if (draft == null) return;
-    _savedDraftId = draft['id']?.toString();
-    final yearLevel = int.tryParse(draft['yearLevel']?.toString() ?? '');
-    if (yearLevel != null &&
-        yearLevel >= 1 &&
-        yearLevel <= _availableYears.length) {
-      _selectedYear = _availableYears[yearLevel - 1];
+    final source = _sourceApplication;
+    if (draft != null) {
+      _savedDraftId = draft['id']?.toString();
+      final yearLevel = int.tryParse(draft['yearLevel']?.toString() ?? '');
+      if (yearLevel != null &&
+          yearLevel >= 1 &&
+          yearLevel <= _availableYears.length) {
+        _selectedYear = _availableYears[yearLevel - 1];
+      }
+      _selectedSemester = int.tryParse(draft['semester']?.toString() ?? '');
     }
-    final programCode = draft['programCode']?.toString() ?? '';
-    _selectedProgram = _availablePrograms.cast<String?>().firstWhere(
-      (program) => program?.contains('($programCode)') ?? false,
-      orElse: () => null,
+    if (source != null) {
+      final programCode = source['programCode']?.toString() ?? '';
+      _selectedProgram = _availablePrograms.cast<String?>().firstWhere(
+        (program) => program?.contains('($programCode)') ?? false,
+        orElse: () => null,
+      );
+      _selectedGender = switch (source['gender']
+          ?.toString()
+          .trim()
+          .toLowerCase()) {
+        'male' => 'Male',
+        'female' => 'Female',
+        _ => null,
+      };
+      _preferredSchedule = switch (source['preferredSchedule']
+          ?.toString()
+          .toLowerCase()) {
+        'afternoon' => Schedule.afternoon,
+        'evening' => Schedule.evening,
+        _ => Schedule.morning,
+      };
+    }
+    _personalInfoLoad = _loadPersonalInformation();
+    _loadNextEnrollmentTerm();
+  }
+
+  @override
+  void dispose() {
+    _autoSaveTimer?.cancel();
+    super.dispose();
+  }
+
+  Future<void> _loadPersonalInformation() async {
+    final authProvider = context.read<AuthProvider>();
+    final loaded = await authProvider.refreshProfile();
+    if (!mounted) return;
+    if (!loaded) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            authProvider.errorMessage ?? 'Could not load your profile.',
+          ),
+        ),
+      );
+      return;
+    }
+
+    _scheduleDraftAutoSave();
+  }
+
+  Future<void> _loadNextEnrollmentTerm() async {
+    try {
+      final token = context.read<AuthProvider>().token;
+      if (token == null || token.isEmpty) {
+        throw StateError(
+          'Please sign in again to load your current enrollment term.',
+        );
+      }
+
+      final response = await http.get(
+        Uri.parse(
+          '${ApiConfig.baseUrl}/api/StudentStudyLoadSchedules/current-term',
+        ),
+        headers: {
+          'Accept': 'application/json',
+          'Authorization': 'Bearer $token',
+        },
+      );
+      if (response.statusCode == 401) {
+        throw StateError('Your session expired. Please sign in again.');
+      }
+      if (response.statusCode != 200) {
+        throw StateError(
+          'Unable to load your current enrollment term (HTTP ${response.statusCode}).',
+        );
+      }
+
+      final decoded = jsonDecode(response.body);
+      if (decoded is! Map) {
+        throw const FormatException(
+          'Invalid current enrollment term returned by the server.',
+        );
+      }
+      final term = Map<String, dynamic>.from(decoded);
+      final currentYear = int.tryParse(term['yearLevel']?.toString() ?? '');
+      final currentSemester = int.tryParse(term['semester']?.toString() ?? '');
+      if (currentYear == null || currentSemester == null) {
+        throw const FormatException(
+          'Invalid current enrollment term returned by the server.',
+        );
+      }
+
+      final nextTerm = _getNextEnrollmentTerm(currentYear, currentSemester);
+      final draft = widget.existingDraft;
+      if (draft != null) {
+        final draftYear = int.tryParse(draft['yearLevel']?.toString() ?? '');
+        final draftSemester = int.tryParse(draft['semester']?.toString() ?? '');
+        if (draftYear != nextTerm.yearLevel ||
+            draftSemester != nextTerm.semester) {
+          // The draft will be updated through the draft-edit endpoint when it is submitted.
+        }
+      }
+
+      if (!mounted) return;
+      setState(() {
+        _nextYearLevel = nextTerm.yearLevel;
+        _nextSemester = nextTerm.semester;
+        _selectedYear = _availableYears[nextTerm.yearLevel - 1];
+        _selectedSemester = nextTerm.semester;
+      });
+    } catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _currentTermError = error is StateError || error is FormatException
+            ? error
+                  .toString()
+                  .replaceFirst('Bad state: ', '')
+                  .replaceFirst('FormatException: ', '')
+            : 'Unable to load your next enrollment term: $error';
+      });
+    } finally {
+      if (mounted) {
+        setState(() {
+          _isLoadingCurrentTerm = false;
+        });
+        if (_currentTermError == null) {
+          _scheduleDraftAutoSave();
+        }
+      }
+    }
+  }
+
+  void _scheduleDraftAutoSave() {
+    if (!mounted || _isLoading || _isLoadingCurrentTerm) return;
+
+    final blockReason = _draftAutoSaveBlockReason();
+    if (blockReason != null) {
+      setState(() {
+        _draftSaveStatus = blockReason;
+      });
+      return;
+    }
+
+    if (_isAutoSaving) {
+      _saveAgain = true;
+      return;
+    }
+
+    _autoSaveTimer?.cancel();
+    setState(() {
+      _draftSaveStatus = 'Unsaved changes. Saving automatically…';
+    });
+    _autoSaveTimer = Timer(
+      const Duration(milliseconds: 700),
+      _saveDraftAutomatically,
     );
-    _selectedGender = draft['gender']?.toString();
-    _preferredSchedule = switch (draft['preferredSchedule']
-        ?.toString()
-        .toLowerCase()) {
-      'afternoon' => Schedule.afternoon,
-      'evening' => Schedule.evening,
-      _ => Schedule.morning,
+  }
+
+  String? _draftAutoSaveBlockReason() {
+    if (_currentTermError != null) return _currentTermError;
+    if (_nextYearLevel == null || _nextSemester == null) {
+      return 'Waiting for your next enrollment term…';
+    }
+    if (_selectedGender == null || _selectedGender!.isEmpty) {
+      return 'Select your gender to start automatic saving.';
+    }
+    if (_selectedProgram == null || _selectedProgram!.isEmpty) {
+      return 'Select your program to start automatic saving.';
+    }
+
+    final authProvider = context.read<AuthProvider>();
+    final source = _sourceApplication;
+    final firstName = _applicationOrProfile(
+      source?['firstName']?.toString(),
+      authProvider.firstName,
+    );
+    final lastName = _applicationOrProfile(
+      source?['lastName']?.toString(),
+      authProvider.lastName,
+    );
+    final phoneNumber = _applicationOrProfile(
+      source?['phoneNumber']?.toString(),
+      authProvider.phoneNumber,
+    );
+    final address = _applicationOrProfile(
+      source?['address']?.toString(),
+      authProvider.address,
+    );
+    final birthDate =
+        authProvider.birthDate ??
+        DateTime.tryParse(source?['birthDate']?.toString() ?? '');
+    if ((firstName ?? '').trim().isEmpty ||
+        (lastName ?? '').trim().isEmpty ||
+        (phoneNumber ?? '').trim().isEmpty ||
+        (address ?? '').trim().isEmpty ||
+        birthDate == null) {
+      return 'Complete your personal information to start automatic saving.';
+    }
+    final token = authProvider.token;
+    if (token == null || token.isEmpty) {
+      return 'Sign in again to save your enrollment automatically.';
+    }
+    return null;
+  }
+
+  Map<String, dynamic> _buildApplicationRequest() {
+    final authProvider = context.read<AuthProvider>();
+    final source = _sourceApplication;
+    final firstName = _applicationOrProfile(
+      source?['firstName']?.toString(),
+      authProvider.firstName,
+    );
+    final lastName = _applicationOrProfile(
+      source?['lastName']?.toString(),
+      authProvider.lastName,
+    );
+    final phoneNumber = _applicationOrProfile(
+      source?['phoneNumber']?.toString(),
+      authProvider.phoneNumber,
+    );
+    final address = _applicationOrProfile(
+      source?['address']?.toString(),
+      authProvider.address,
+    );
+    final birthDate =
+        authProvider.birthDate ??
+        DateTime.tryParse(source?['birthDate']?.toString() ?? '');
+    final gender = _selectedGender;
+    final program = _selectedProgram;
+    final yearLevel = _nextYearLevel;
+    final semester = _nextSemester;
+
+    if (firstName == null ||
+        lastName == null ||
+        phoneNumber == null ||
+        address == null ||
+        birthDate == null ||
+        gender == null ||
+        program == null ||
+        yearLevel == null ||
+        semester == null) {
+      throw StateError(
+        'Complete your personal information, gender, and program before saving.',
+      );
+    }
+
+    return {
+      'studentType': 'Continuing',
+      'programCode': _programToCode(program),
+      'yearLevel': yearLevel,
+      'semester': semester,
+      'preferredSchedule': _scheduleToApi(_preferredSchedule),
+      'isIrregular': widget.existingDraft?['isIrregular'] ?? false,
+      'retakeCourses': const <Map<String, dynamic>>[],
+      'firstName': firstName.trim(),
+      'lastName': lastName.trim(),
+      'phoneNumber': phoneNumber.trim(),
+      'address': address.trim(),
+      'birthDate': birthDate.toIso8601String(),
+      'gender': gender,
+      'guardianFirstName': null,
+      'guardianLastName': null,
+      'guardianRelationship': null,
+      'guardianContactNumber': null,
+      'guardianAddress': null,
     };
+  }
+
+  String? _applicationOrProfile(
+    String? applicationValue,
+    String? profileValue,
+  ) {
+    if (profileValue != null && profileValue.trim().isNotEmpty) {
+      return profileValue;
+    }
+    return applicationValue;
+  }
+
+  Future<void> _saveDraftAutomatically() async {
+    if (!mounted || _isLoading) return;
+    if (_isAutoSaving) {
+      _saveAgain = true;
+      return;
+    }
+
+    final token = context.read<AuthProvider>().token;
+    if (token == null || token.isEmpty) {
+      setState(() {
+        _draftSaveStatus = 'Sign in again to save your enrollment.';
+      });
+      return;
+    }
+
+    final completer = Completer<void>();
+    _autoSaveCompleter = completer;
+    _isAutoSaving = true;
+    setState(() {
+      _draftSaveStatus = 'Saving your enrollment…';
+    });
+
+    try {
+      do {
+        _saveAgain = false;
+        await _persistDraft(token, _buildApplicationRequest());
+      } while (_saveAgain && mounted);
+      if (mounted) {
+        setState(() {
+          _draftSaveStatus = 'Draft saved automatically.';
+        });
+      }
+    } catch (error) {
+      if (mounted) {
+        setState(() {
+          _draftSaveStatus = 'Auto-save failed: $error';
+        });
+      }
+    } finally {
+      _isAutoSaving = false;
+      _autoSaveCompleter = null;
+      completer.complete();
+    }
+  }
+
+  Future<void> _persistDraft(
+    String token,
+    Map<String, dynamic> requestBody,
+  ) async {
+    final existingId = _savedDraftId ?? widget.existingDraft?['id']?.toString();
+    final isNewDraft = existingId == null || existingId.isEmpty;
+    final response = isNewDraft
+        ? await http.post(
+            Uri.parse('${ApiConfig.baseUrl}/api/Applications'),
+            headers: {
+              'Content-Type': 'application/json',
+              'Accept': '*/*',
+              'Authorization': 'Bearer $token',
+            },
+            body: jsonEncode(requestBody),
+          )
+        : await http.put(
+            Uri.parse(
+              '${ApiConfig.baseUrl}/api/Applications/$existingId/draft',
+            ),
+            headers: {
+              'Content-Type': 'application/json',
+              'Accept': '*/*',
+              'Authorization': 'Bearer $token',
+            },
+            body: jsonEncode(requestBody),
+          );
+
+    if (isNewDraft
+        ? response.statusCode != 200 && response.statusCode != 201
+        : response.statusCode != 200) {
+      throw _EnrollmentRequestException(
+        response.statusCode,
+        'Draft save failed: ${response.body}',
+      );
+    }
+
+    if (isNewDraft) {
+      final decoded = jsonDecode(response.body);
+      if (decoded is! Map) {
+        throw const FormatException('The API returned an invalid draft.');
+      }
+      final id =
+          decoded['id']?.toString() ?? decoded['applicationId']?.toString();
+      if (id == null || id.isEmpty) {
+        throw const FormatException('The API did not return a draft ID.');
+      }
+      _savedDraftId = id;
+    } else {
+      _savedDraftId = existingId;
+    }
+  }
+
+  ({int yearLevel, int semester}) _getNextEnrollmentTerm(
+    int currentYear,
+    int currentSemester,
+  ) {
+    if (currentYear < 1 ||
+        currentYear > 4 ||
+        currentSemester < 1 ||
+        currentSemester > 2) {
+      throw const FormatException(
+        'Your current enrollment term is not supported. Contact the Registrar.',
+      );
+    }
+
+    if (currentSemester == 1) {
+      return (yearLevel: currentYear, semester: 2);
+    }
+    if (currentYear == 4) {
+      throw StateError(
+        'No next Continuing enrollment term is available after your current term. Contact the Registrar.',
+      );
+    }
+    return (yearLevel: currentYear + 1, semester: 1);
   }
 
   @override
@@ -90,7 +499,7 @@ class _ContinuingEnrollmentState extends State<ContinuingEnrollment> {
                 child: Padding(
                   padding: EdgeInsets.all(12),
                   child: Text(
-                    'This saved draft is read-only because the API does not provide an application-edit endpoint. Re-upload your clearance, then submit it.',
+                    'This saved draft can be updated for the next eligible term. Re-upload your clearance, then submit it.',
                   ),
                 ),
               ),
@@ -101,12 +510,15 @@ class _ContinuingEnrollmentState extends State<ContinuingEnrollment> {
             _buildPersonalInfoCheck(),
             const SizedBox(height: 24),
 
+            _buildGenderSection(),
+            const SizedBox(height: 24),
+
             _buildSectionTitle('Clearance Upload'),
             const SizedBox(height: 16),
             _buildClearanceSection(),
             const SizedBox(height: 24),
 
-            _buildSectionTitle('Program and Year Selection'),
+            _buildSectionTitle('Program and Next Enrollment Term'),
             const SizedBox(height: 16),
             _buildProgramYearSection(),
             const SizedBox(height: 32),
@@ -114,23 +526,16 @@ class _ContinuingEnrollmentState extends State<ContinuingEnrollment> {
             if (_isLoading)
               const Center(child: CircularProgressIndicator())
             else ...[
-              if (widget.existingDraft == null && _savedDraftId == null) ...[
-                SizedBox(
-                  width: double.infinity,
-                  child: OutlinedButton.icon(
-                    onPressed: () => _submitEnrollment(saveDraft: true),
-                    icon: const Icon(Icons.save_outlined),
-                    label: const Text('Save Draft'),
-                  ),
-                ),
-                const SizedBox(height: 8),
-              ],
+              _buildAutoSaveStatus(),
+              const SizedBox(height: 8),
               SizedBox(
                 width: double.infinity,
                 child: ElevatedButton(
-                  onPressed: _submitEnrollment,
+                  onPressed: _isLoadingCurrentTerm || _currentTermError != null
+                      ? null
+                      : _submitEnrollment,
                   style: ElevatedButton.styleFrom(
-                    backgroundColor: Colors.blue[700],
+                    backgroundColor: AppColors.cerulean,
                     foregroundColor: Colors.white,
                     padding: const EdgeInsets.symmetric(vertical: 16),
                     shape: RoundedRectangleBorder(
@@ -146,6 +551,41 @@ class _ContinuingEnrollmentState extends State<ContinuingEnrollment> {
             ],
           ],
         ),
+      ),
+    );
+  }
+
+  Widget _buildAutoSaveStatus() {
+    final hasError = _draftSaveStatus.startsWith('Auto-save failed:');
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 8),
+      child: Row(
+        children: [
+          Icon(
+            hasError
+                ? Icons.error_outline
+                : _draftSaveStatus.startsWith('Draft saved')
+                ? Icons.cloud_done_outlined
+                : Icons.cloud_sync_outlined,
+            size: 18,
+            color: hasError ? Colors.red : AppColors.mutedInk,
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              _draftSaveStatus,
+              style: TextStyle(
+                color: hasError ? Colors.red : AppColors.mutedInk,
+                fontSize: 13,
+              ),
+            ),
+          ),
+          if (hasError)
+            TextButton(
+              onPressed: _scheduleDraftAutoSave,
+              child: const Text('Retry'),
+            ),
+        ],
       ),
     );
   }
@@ -169,7 +609,7 @@ class _ContinuingEnrollmentState extends State<ContinuingEnrollment> {
         borderRadius: BorderRadius.circular(12),
         boxShadow: [
           BoxShadow(
-            color: Colors.grey.withOpacity(0.1),
+            color: Colors.grey.withValues(alpha: 0.1),
             blurRadius: 4,
             offset: const Offset(0, 2),
           ),
@@ -191,7 +631,7 @@ class _ContinuingEnrollmentState extends State<ContinuingEnrollment> {
                   icon: const Icon(Icons.visibility),
                   label: const Text('View Personal Info'),
                   style: ElevatedButton.styleFrom(
-                    backgroundColor: Colors.blue[700],
+                    backgroundColor: AppColors.cerulean,
                     foregroundColor: Colors.white,
                   ),
                 ),
@@ -215,6 +655,46 @@ class _ContinuingEnrollmentState extends State<ContinuingEnrollment> {
     );
   }
 
+  Widget _buildGenderSection() {
+    return Container(
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(12),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.grey.withValues(alpha: 0.1),
+            blurRadius: 4,
+            offset: const Offset(0, 2),
+          ),
+        ],
+      ),
+      child: DropdownButtonFormField<String>(
+        initialValue: _selectedGender,
+        isExpanded: true,
+        decoration: const InputDecoration(
+          labelText: 'Gender',
+          prefixIcon: Icon(Icons.person_outline),
+          border: OutlineInputBorder(),
+        ),
+        items: const [
+          DropdownMenuItem(value: 'Male', child: Text('Male')),
+          DropdownMenuItem(value: 'Female', child: Text('Female')),
+        ],
+        onChanged: _isLoading
+            ? null
+            : (value) {
+                setState(() {
+                  _selectedGender = value;
+                });
+                _scheduleDraftAutoSave();
+              },
+        validator: (value) =>
+            value == null || value.isEmpty ? 'Please select your gender' : null,
+      ),
+    );
+  }
+
   Widget _buildClearanceSection() {
     return Container(
       padding: const EdgeInsets.all(16),
@@ -223,7 +703,7 @@ class _ContinuingEnrollmentState extends State<ContinuingEnrollment> {
         borderRadius: BorderRadius.circular(12),
         boxShadow: [
           BoxShadow(
-            color: Colors.grey.withOpacity(0.1),
+            color: Colors.grey.withValues(alpha: 0.1),
             blurRadius: 4,
             offset: const Offset(0, 2),
           ),
@@ -295,7 +775,7 @@ class _ContinuingEnrollmentState extends State<ContinuingEnrollment> {
               icon: const Icon(Icons.upload_file),
               label: const Text('Upload Clearance'),
               style: ElevatedButton.styleFrom(
-                backgroundColor: Colors.blue[700],
+                backgroundColor: AppColors.cerulean,
                 foregroundColor: Colors.white,
                 minimumSize: const Size(double.infinity, 48),
               ),
@@ -306,6 +786,22 @@ class _ContinuingEnrollmentState extends State<ContinuingEnrollment> {
   }
 
   Widget _buildProgramYearSection() {
+    if (_isLoadingCurrentTerm) {
+      return const Center(child: CircularProgressIndicator());
+    }
+    if (_currentTermError != null) {
+      return Card(
+        color: const Color(0xFFFEF2F2),
+        child: Padding(
+          padding: const EdgeInsets.all(12),
+          child: Text(
+            _currentTermError!,
+            style: const TextStyle(color: Colors.red),
+          ),
+        ),
+      );
+    }
+
     return Container(
       padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
@@ -313,7 +809,7 @@ class _ContinuingEnrollmentState extends State<ContinuingEnrollment> {
         borderRadius: BorderRadius.circular(12),
         boxShadow: [
           BoxShadow(
-            color: Colors.grey.withOpacity(0.1),
+            color: Colors.grey.withValues(alpha: 0.1),
             blurRadius: 4,
             offset: const Offset(0, 2),
           ),
@@ -322,24 +818,28 @@ class _ContinuingEnrollmentState extends State<ContinuingEnrollment> {
       child: Column(
         children: [
           DropdownButtonFormField<String>(
-            value: _selectedYear,
+            initialValue: _selectedYear,
             isExpanded: true,
             decoration: InputDecoration(
-              labelText: 'Select Year',
+              labelText: 'Next Year Level',
               prefixIcon: const Icon(Icons.school),
               border: const OutlineInputBorder(),
               filled: true,
               fillColor: Colors.grey[50],
             ),
-            items: _availableYears.map((year) {
-              return DropdownMenuItem<String>(value: year, child: Text(year));
-            }).toList(),
-            onChanged: widget.existingDraft != null
+            items: [
+              DropdownMenuItem<String>(
+                value: _availableYears[_nextYearLevel! - 1],
+                child: Text(_availableYears[_nextYearLevel! - 1]),
+              ),
+            ],
+            onChanged: _isLoading || widget.existingDraft != null
                 ? null
                 : (value) {
                     setState(() {
                       _selectedYear = value;
                     });
+                    _scheduleDraftAutoSave();
                   },
             validator: (value) {
               if (value == null || value.isEmpty) {
@@ -349,8 +849,47 @@ class _ContinuingEnrollmentState extends State<ContinuingEnrollment> {
             },
           ),
           const SizedBox(height: 16),
+          DropdownButtonFormField<int>(
+            initialValue: _selectedSemester,
+            isExpanded: true,
+            decoration: InputDecoration(
+              labelText: 'Next Semester',
+              prefixIcon: const Icon(Icons.calendar_month),
+              border: const OutlineInputBorder(),
+              filled: true,
+              fillColor: Colors.grey[50],
+            ),
+            items: [
+              DropdownMenuItem<int>(
+                value: _nextSemester,
+                child: Text(
+                  _nextSemester == 1 ? 'First Semester' : 'Second Semester',
+                ),
+              ),
+            ],
+            onChanged: _isLoading || widget.existingDraft != null
+                ? null
+                : (value) {
+                    setState(() {
+                      _selectedSemester = value;
+                    });
+                    _scheduleDraftAutoSave();
+                  },
+            validator: (value) {
+              if (value == null) {
+                return 'The next semester is unavailable';
+              }
+              return null;
+            },
+          ),
+          const SizedBox(height: 16),
+          const Text(
+            'Your next year level and semester are based on your current official enrollment.',
+            style: TextStyle(color: Colors.black54, fontSize: 12),
+          ),
+          const SizedBox(height: 16),
           DropdownButtonFormField<String>(
-            value: _selectedProgram,
+            initialValue: _selectedProgram,
             isExpanded: true,
             decoration: InputDecoration(
               labelText: 'Select Program',
@@ -365,12 +904,13 @@ class _ContinuingEnrollmentState extends State<ContinuingEnrollment> {
                 child: Text(program, overflow: TextOverflow.ellipsis),
               );
             }).toList(),
-            onChanged: widget.existingDraft != null
+            onChanged: _isLoading || widget.existingDraft != null
                 ? null
                 : (value) {
                     setState(() {
                       _selectedProgram = value;
                     });
+                    _scheduleDraftAutoSave();
                   },
             validator: (value) {
               if (value == null || value.isEmpty) {
@@ -381,7 +921,7 @@ class _ContinuingEnrollmentState extends State<ContinuingEnrollment> {
           ),
           const SizedBox(height: 16),
           DropdownButtonFormField<Schedule>(
-            value: _preferredSchedule,
+            initialValue: _preferredSchedule,
             isExpanded: true,
             decoration: InputDecoration(
               labelText: 'Preferred Schedule',
@@ -396,12 +936,13 @@ class _ContinuingEnrollmentState extends State<ContinuingEnrollment> {
                 child: Text(_getScheduleDisplay(schedule)),
               );
             }).toList(),
-            onChanged: widget.existingDraft != null
+            onChanged: _isLoading || widget.existingDraft != null
                 ? null
                 : (value) {
                     setState(() {
                       _preferredSchedule = value!;
                     });
+                    _scheduleDraftAutoSave();
                   },
           ),
         ],
@@ -413,13 +954,15 @@ class _ContinuingEnrollmentState extends State<ContinuingEnrollment> {
     final result = await FilePicker.pickFiles(
       type: FileType.custom,
       allowedExtensions: ['pdf'],
-      withData: true,
     );
 
-    if (result != null && result.files.single.bytes != null) {
+    if (result.isNotEmpty) {
+      final file = result.first;
+      final bytes = await file.readAsBytes();
+      if (!mounted) return;
       setState(() {
-        _clearanceBytes = result.files.single.bytes!;
-        _clearanceFileName = result.files.single.name;
+        _clearanceBytes = bytes;
+        _clearanceFileName = file.name;
       });
     }
   }
@@ -445,6 +988,12 @@ class _ContinuingEnrollmentState extends State<ContinuingEnrollment> {
     final streamedResponse = await request.send();
     final responseBody = await streamedResponse.stream.bytesToString();
 
+    if (streamedResponse.statusCode == 401) {
+      throw _EnrollmentRequestException(
+        streamedResponse.statusCode,
+        'Your session expired.',
+      );
+    }
     if (streamedResponse.statusCode != 200 &&
         streamedResponse.statusCode != 201) {
       throw Exception(
@@ -454,10 +1003,20 @@ class _ContinuingEnrollmentState extends State<ContinuingEnrollment> {
     }
   }
 
-  Future<void> _submitEnrollment({bool saveDraft = false}) async {
+  Future<void> _submitEnrollment() async {
+    if (_nextYearLevel == null || _nextSemester == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            _currentTermError ?? 'The next enrollment term is unavailable.',
+          ),
+          backgroundColor: Colors.red,
+        ),
+      );
+      return;
+    }
     if (!(_formKey.currentState?.validate() ?? false)) return;
-
-    if (!saveDraft && _clearanceBytes == null) {
+    if (_clearanceBytes == null) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
           content: Text('Please upload your clearance'),
@@ -469,7 +1028,6 @@ class _ContinuingEnrollmentState extends State<ContinuingEnrollment> {
 
     final authProvider = Provider.of<AuthProvider>(context, listen: false);
     final token = authProvider.token;
-
     if (token == null || token.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
@@ -480,25 +1038,13 @@ class _ContinuingEnrollmentState extends State<ContinuingEnrollment> {
       return;
     }
 
-    final draft = widget.existingDraft;
-    final firstName = draft?['firstName']?.toString() ?? authProvider.firstName;
-    final lastName = draft?['lastName']?.toString() ?? authProvider.lastName;
-    final phoneNumber =
-        draft?['phoneNumber']?.toString() ?? authProvider.phoneNumber;
-    final address = draft?['address']?.toString() ?? authProvider.address;
-    final birthDate =
-        DateTime.tryParse(draft?['birthDate']?.toString() ?? '') ??
-        authProvider.birthDate;
-    if ((firstName ?? '').trim().isEmpty ||
-        (lastName ?? '').trim().isEmpty ||
-        (phoneNumber ?? '').trim().isEmpty ||
-        (address ?? '').trim().isEmpty ||
-        birthDate == null) {
+    Map<String, dynamic> requestBody;
+    try {
+      requestBody = _buildApplicationRequest();
+    } catch (error) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text(
-            'Please complete your personal information first using Edit Info.',
-          ),
+        SnackBar(
+          content: Text(error.toString().replaceFirst('Bad state: ', '')),
           backgroundColor: Colors.red,
         ),
       );
@@ -510,80 +1056,13 @@ class _ContinuingEnrollmentState extends State<ContinuingEnrollment> {
     });
 
     try {
-      var applicationId =
-          _savedDraftId ?? widget.existingDraft?['id']?.toString();
+      _autoSaveTimer?.cancel();
+      await _autoSaveCompleter?.future;
+      if (!mounted) return;
+      await _persistDraft(token, requestBody);
+      final applicationId = _savedDraftId;
       if (applicationId == null || applicationId.isEmpty) {
-        final createResponse = await http.post(
-          Uri.parse('${ApiConfig.baseUrl}/api/Applications'),
-          headers: {
-            'Content-Type': 'application/json',
-            'Accept': '*/*',
-            'Authorization': 'Bearer $token',
-          },
-          body: jsonEncode({
-            'studentType': 'Continuing',
-            'programCode': _programToCode(_selectedProgram!),
-            'yearLevel': _yearToLevel(_selectedYear!),
-            'semester': 1,
-            'preferredSchedule': _scheduleToApi(_preferredSchedule),
-            'firstName': firstName!.trim(),
-            'lastName': lastName!.trim(),
-            'phoneNumber': phoneNumber!.trim(),
-            'address': address!.trim(),
-            'birthDate': birthDate.toIso8601String(),
-            'gender': _selectedGender,
-            'guardianFirstName': null,
-            'guardianLastName': null,
-            'guardianRelationship': null,
-            'guardianContactNumber': null,
-            'guardianAddress': null,
-          }),
-        );
-
-        if (createResponse.statusCode == 401) {
-          await authProvider.logout();
-
-          if (!mounted) return;
-
-          ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(
-              content: Text('Session expired. Please log in again.'),
-              backgroundColor: Colors.red,
-            ),
-          );
-          return;
-        }
-
-        if (createResponse.statusCode != 200 &&
-            createResponse.statusCode != 201) {
-          throw Exception(
-            'Create application failed. '
-            'Status: ${createResponse.statusCode}\n${createResponse.body}',
-          );
-        }
-
-        final createdData =
-            jsonDecode(createResponse.body) as Map<String, dynamic>;
-        applicationId =
-            createdData['id']?.toString() ??
-            createdData['applicationId']?.toString();
-
-        if (applicationId == null || applicationId.isEmpty) {
-          throw Exception('Application ID was not returned by the API.');
-        }
-        _savedDraftId = applicationId;
-      }
-
-      if (saveDraft) {
-        if (!mounted) return;
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Enrollment draft saved.')),
-        );
-        return;
-      }
-
-      if (_clearanceBytes == null) {
-        throw Exception('Upload your clearance to continue this saved draft.');
+        throw const FormatException('The saved application ID is missing.');
       }
 
       await _uploadRequirementFile(
@@ -602,19 +1081,11 @@ class _ContinuingEnrollmentState extends State<ContinuingEnrollment> {
       );
 
       if (submitResponse.statusCode == 401) {
-        await authProvider.logout();
-
-        if (!mounted) return;
-
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('Session expired. Please log in again.'),
-            backgroundColor: Colors.red,
-          ),
+        throw _EnrollmentRequestException(
+          submitResponse.statusCode,
+          'Your session expired.',
         );
-        return;
       }
-
       if (submitResponse.statusCode != 200 &&
           submitResponse.statusCode != 204) {
         throw Exception(
@@ -635,6 +1106,17 @@ class _ContinuingEnrollmentState extends State<ContinuingEnrollment> {
       Navigator.of(context).pop();
     } catch (e) {
       if (!mounted) return;
+      if (e is _EnrollmentRequestException && e.statusCode == 401) {
+        await authProvider.logout();
+        if (!mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Session expired. Please log in again.'),
+            backgroundColor: Colors.red,
+          ),
+        );
+        return;
+      }
 
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
@@ -651,10 +1133,36 @@ class _ContinuingEnrollmentState extends State<ContinuingEnrollment> {
     }
   }
 
-  void _showPersonalInfoDialog() {
-    final authProvider = Provider.of<AuthProvider>(context, listen: false);
+  Future<void> _showPersonalInfoDialog() async {
+    await _personalInfoLoad;
+    if (!mounted) return;
 
-    showDialog(
+    final authProvider = Provider.of<AuthProvider>(context, listen: false);
+    final source = _sourceApplication;
+    final firstName = _applicationOrProfile(
+      source?['firstName']?.toString(),
+      authProvider.firstName,
+    );
+    final lastName = _applicationOrProfile(
+      source?['lastName']?.toString(),
+      authProvider.lastName,
+    );
+    final phoneNumber = _applicationOrProfile(
+      source?['phoneNumber']?.toString(),
+      authProvider.phoneNumber,
+    );
+    final address = _applicationOrProfile(
+      source?['address']?.toString(),
+      authProvider.address,
+    );
+    final birthDate =
+        authProvider.birthDate ??
+        DateTime.tryParse(source?['birthDate']?.toString() ?? '');
+    final fullName = [firstName, lastName]
+        .where((part) => part != null && part.trim().isNotEmpty)
+        .join(' ');
+
+    await showDialog<void>(
       context: context,
       builder: (context) => AlertDialog(
         title: const Text('Personal Information'),
@@ -662,20 +1170,22 @@ class _ContinuingEnrollmentState extends State<ContinuingEnrollment> {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text('Full Name: ${authProvider.fullName ?? 'Unknown'}'),
+            Text(
+              'Full Name: ${fullName.isNotEmpty ? fullName : authProvider.fullName ?? 'Unknown'}',
+            ),
             const SizedBox(height: 8),
             Text('Email: ${authProvider.email ?? 'Not available'}'),
             const SizedBox(height: 8),
-            Text('First Name: ${authProvider.firstName ?? '-'}'),
+            Text('First Name: ${firstName ?? '-'}'),
             const SizedBox(height: 8),
-            Text('Last Name: ${authProvider.lastName ?? '-'}'),
+            Text('Last Name: ${lastName ?? '-'}'),
             const SizedBox(height: 8),
-            Text('Phone Number: ${authProvider.phoneNumber ?? '-'}'),
+            Text('Phone Number: ${phoneNumber ?? '-'}'),
             const SizedBox(height: 8),
-            Text('Address: ${authProvider.address ?? '-'}'),
+            Text('Address: ${address ?? '-'}'),
             const SizedBox(height: 8),
             Text(
-              'Birth Date: ${authProvider.birthDate != null ? authProvider.birthDate!.toString().split(' ')[0] : '-'}',
+              'Birth Date: ${birthDate != null ? birthDate.toString().split(' ')[0] : '-'}',
             ),
           ],
         ),
@@ -690,22 +1200,40 @@ class _ContinuingEnrollmentState extends State<ContinuingEnrollment> {
   }
 
   Future<void> _showEditPersonalInfoDialog() async {
+    await _personalInfoLoad;
+    if (!mounted) return;
+
     final authProvider = Provider.of<AuthProvider>(context, listen: false);
+    final source = _sourceApplication;
 
     final firstNameController = TextEditingController(
-      text: authProvider.firstName ?? '',
+      text: _applicationOrProfile(
+        source?['firstName']?.toString(),
+        authProvider.firstName,
+      ) ?? '',
     );
     final lastNameController = TextEditingController(
-      text: authProvider.lastName ?? '',
+      text: _applicationOrProfile(
+        source?['lastName']?.toString(),
+        authProvider.lastName,
+      ) ?? '',
     );
     final phoneNumberController = TextEditingController(
-      text: authProvider.phoneNumber ?? '',
+      text: _applicationOrProfile(
+        source?['phoneNumber']?.toString(),
+        authProvider.phoneNumber,
+      ) ?? '',
     );
     final addressController = TextEditingController(
-      text: authProvider.address ?? '',
+      text: _applicationOrProfile(
+        source?['address']?.toString(),
+        authProvider.address,
+      ) ?? '',
     );
 
-    DateTime? selectedBirthDate = authProvider.birthDate;
+    DateTime? selectedBirthDate =
+        authProvider.birthDate ??
+        DateTime.tryParse(source?['birthDate']?.toString() ?? '');
 
     await showDialog(
       context: context,
@@ -813,6 +1341,7 @@ class _ContinuingEnrollmentState extends State<ContinuingEnrollment> {
                     );
 
                     if (!mounted) return;
+                    if (!dialogContext.mounted) return;
 
                     if (success) {
                       Navigator.of(dialogContext).pop();
@@ -823,6 +1352,7 @@ class _ContinuingEnrollmentState extends State<ContinuingEnrollment> {
                         ),
                       );
                       setState(() {});
+                      _scheduleDraftAutoSave();
                     } else {
                       ScaffoldMessenger.of(context).showSnackBar(
                         SnackBar(
@@ -872,21 +1402,6 @@ class _ContinuingEnrollmentState extends State<ContinuingEnrollment> {
     }
   }
 
-  int _yearToLevel(String year) {
-    switch (year) {
-      case 'First Year':
-        return 1;
-      case 'Second Year':
-        return 2;
-      case 'Third Year':
-        return 3;
-      case 'Fourth Year':
-        return 4;
-      default:
-        return 1;
-    }
-  }
-
   String _programToCode(String program) {
     if (program.contains('(BSIT)')) return 'BSIT';
     if (program.contains('(BSCS)')) return 'BSCS';
@@ -895,4 +1410,14 @@ class _ContinuingEnrollmentState extends State<ContinuingEnrollment> {
     if (program.contains('(BSHM)')) return 'BSHM';
     return program;
   }
+}
+
+class _EnrollmentRequestException implements Exception {
+  final int statusCode;
+  final String message;
+
+  const _EnrollmentRequestException(this.statusCode, this.message);
+
+  @override
+  String toString() => 'HTTP $statusCode: $message';
 }

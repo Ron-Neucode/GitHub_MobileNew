@@ -1,4 +1,4 @@
-package com.example.onlium_mobile
+package com.onlium.mobile
 
 import io.flutter.embedding.android.FlutterActivity
 

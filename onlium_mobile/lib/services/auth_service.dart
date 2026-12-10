@@ -1,9 +1,8 @@
 import "dart:convert";
 import "package:http/http.dart" as http;
-import "package:shared_preferences/shared_preferences.dart";
-
 import "../config/api_config.dart";
 import "../models/auth_response.dart";
+import "auth_session_storage.dart";
 
 class AuthService {
   static Future<String?> register({
@@ -54,11 +53,12 @@ class AuthService {
       final data = jsonDecode(response.body);
       final auth = AuthResponse.fromJson(data);
 
-      final prefs = await SharedPreferences.getInstance();
-      await prefs.setString("token", auth.token);
-      await prefs.setString("email", auth.email);
-      await prefs.setString("fullName", auth.fullName);
-      await prefs.setString("role", auth.role);
+      await AuthSessionStorage.saveSession(
+        token: auth.token,
+        email: auth.email,
+        fullName: auth.fullName,
+        role: auth.role,
+      );
 
       return auth;
     }
@@ -67,15 +67,10 @@ class AuthService {
   }
 
   static Future<String?> getToken() async {
-    final prefs = await SharedPreferences.getInstance();
-    return prefs.getString("token");
+    return AuthSessionStorage.getToken();
   }
 
   static Future<void> logout() async {
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.remove("token");
-    await prefs.remove("email");
-    await prefs.remove("fullName");
-    await prefs.remove("role");
+    await AuthSessionStorage.clearSession();
   }
 }

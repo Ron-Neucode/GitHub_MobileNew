@@ -1,55 +1,57 @@
 import 'package:flutter/material.dart';
 
+import '../../theme/app_theme.dart';
+
 class NotificationBulletinScreen extends StatelessWidget {
   final int initialTab;
 
   const NotificationBulletinScreen({super.key, this.initialTab = 0});
 
-  static final List<_ItemData> notifications = [
+  static final List<_ItemData> _notifications = [
     _ItemData(
       title: 'Enrollment requirement approved',
       subtitle: 'Your clearance document has been approved by the admin.',
       time: '2 hours ago',
       icon: Icons.check_circle,
-      color: Colors.green,
+      color: AppColors.teal,
     ),
     _ItemData(
       title: 'Enrollment schedule updated',
       subtitle: 'Your preferred schedule has been updated to Morning.',
       time: 'Yesterday',
       icon: Icons.schedule,
-      color: Colors.orange,
+      color: AppColors.amber,
     ),
     _ItemData(
       title: 'Payment due reminder',
       subtitle: 'Please submit the enrollment payment before the deadline.',
       time: '2 days ago',
       icon: Icons.payment,
-      color: Colors.red,
+      color: AppColors.error,
     ),
   ];
 
-  static final List<_ItemData> bulletins = [
+  static final List<_ItemData> _bulletins = [
     _ItemData(
       title: 'Enrollment deadline extended',
       subtitle: 'The deadline for submission has been moved to June 30, 2024.',
       time: 'Today',
       icon: Icons.campaign,
-      color: Colors.blue,
+      color: AppColors.cerulean,
     ),
     _ItemData(
       title: 'Campus orientation schedule',
       subtitle: 'Orientation starts on July 5. Check your portal for details.',
       time: 'Yesterday',
       icon: Icons.event,
-      color: Colors.purple,
+      color: AppColors.deepCerulean,
     ),
     _ItemData(
       title: 'New study resources available',
       subtitle: 'A new library of learning materials has been published.',
       time: '3 days ago',
       icon: Icons.library_books,
-      color: Colors.teal,
+      color: AppColors.teal,
     ),
   ];
 
@@ -59,35 +61,21 @@ class NotificationBulletinScreen extends StatelessWidget {
       initialIndex: initialTab,
       length: 2,
       child: Scaffold(
-        body: Container(
-          decoration: const BoxDecoration(
-            gradient: LinearGradient(
-              begin: Alignment.topCenter,
-              end: Alignment.bottomCenter,
-              colors: [Color(0xFF3F7ED8), Color(0xFF8EC7FF), Color(0xFFD6ECFF)],
-            ),
+        backgroundColor: AppColors.canvas,
+        appBar: AppBar(
+          title: const Text('Updates'),
+          bottom: const TabBar(
+            tabs: [
+              Tab(text: 'Notifications'),
+              Tab(text: 'Bulletins'),
+            ],
           ),
-          child: Scaffold(
-            backgroundColor: Colors.transparent,
-            appBar: AppBar(
-              title: const Text('Updates'),
-              backgroundColor: Colors.blue[700],
-              foregroundColor: Colors.white,
-              bottom: const TabBar(
-                indicatorColor: Colors.white,
-                tabs: [
-                  Tab(text: 'Notifications'),
-                  Tab(text: 'Bulletins'),
-                ],
-              ),
-            ),
-            body: TabBarView(
-              children: [
-                _buildListView(notifications),
-                _buildListView(bulletins),
-              ],
-            ),
-          ),
+        ),
+        body: TabBarView(
+          children: [
+            _buildListView(_notifications),
+            _buildListView(_bulletins),
+          ],
         ),
       ),
     );
@@ -97,7 +85,7 @@ class NotificationBulletinScreen extends StatelessWidget {
     return ListView.separated(
       padding: const EdgeInsets.all(16),
       itemCount: items.length,
-      separatorBuilder: (_, __) => const SizedBox(height: 12),
+      separatorBuilder: (_, _) => const SizedBox(height: 12),
       itemBuilder: (context, index) {
         final item = items[index];
         return Container(
@@ -107,7 +95,7 @@ class NotificationBulletinScreen extends StatelessWidget {
             borderRadius: BorderRadius.circular(16),
             boxShadow: [
               BoxShadow(
-                color: Colors.grey.withOpacity(0.08),
+                color: Colors.grey.withValues(alpha: 0.08),
                 blurRadius: 8,
                 offset: const Offset(0, 3),
               ),
@@ -118,7 +106,7 @@ class NotificationBulletinScreen extends StatelessWidget {
               Container(
                 padding: const EdgeInsets.all(12),
                 decoration: BoxDecoration(
-                  color: item.color.withOpacity(0.15),
+                  color: item.color.withValues(alpha: 0.15),
                   shape: BoxShape.circle,
                 ),
                 child: Icon(item.icon, color: item.color, size: 24),

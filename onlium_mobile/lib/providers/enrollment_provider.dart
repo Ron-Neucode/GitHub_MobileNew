@@ -2,12 +2,10 @@ import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
-import 'package:onlium_mobile/models/user.dart';
-import 'package:shared_preferences/shared_preferences.dart';
-import 'package:uuid/uuid.dart';
 
 import '../config/api_config.dart';
 import '../models/enrollment.dart';
+import '../services/auth_session_storage.dart';
 
 class EnrollmentProvider extends ChangeNotifier {
   final List<Enrollment> _enrollments = [];
@@ -399,8 +397,7 @@ class EnrollmentProvider extends ChangeNotifier {
   // PRIVATE HELPERS
   // ============================================================
   Future<String?> _requireToken() async {
-    final prefs = await SharedPreferences.getInstance();
-    final token = prefs.getString('token');
+    final token = await AuthSessionStorage.getToken();
 
     if (token == null || token.isEmpty) {
       _setError('Session expired. Please log in again.');

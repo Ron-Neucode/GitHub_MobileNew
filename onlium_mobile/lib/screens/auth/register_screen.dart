@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../../providers/auth_provider.dart';
+import '../../theme/app_theme.dart';
 import 'login_screen.dart';
 
 class RegisterScreen extends StatefulWidget {
@@ -35,25 +36,6 @@ class _RegisterScreenState extends State<RegisterScreen> {
     super.dispose();
   }
 
-  InputDecoration _inputDecoration({
-    required String label,
-    required IconData icon,
-    Widget? suffixIcon,
-  }) {
-    return InputDecoration(
-      labelText: label,
-      prefixIcon: Icon(icon, color: const Color(0xFF1E4A8A)),
-      suffixIcon: suffixIcon,
-      border: OutlineInputBorder(
-        borderRadius: BorderRadius.circular(14),
-        borderSide: BorderSide.none,
-      ),
-      filled: true,
-      fillColor: Colors.white,
-      contentPadding: const EdgeInsets.symmetric(vertical: 18, horizontal: 16),
-    );
-  }
-
   Future<void> _register() async {
     if (_otpRequested) {
       await _verifyOtp();
@@ -62,14 +44,12 @@ class _RegisterScreenState extends State<RegisterScreen> {
     if (!_formKey.currentState!.validate()) return;
 
     final authProvider = context.read<AuthProvider>();
-
     final success = await authProvider.sendRegistrationOtp(
       email: _emailController.text.trim(),
       password: _passwordController.text,
       firstName: _firstNameController.text.trim(),
       lastName: _lastNameController.text.trim(),
     );
-
     if (!mounted) return;
 
     if (success) {
@@ -81,7 +61,6 @@ class _RegisterScreenState extends State<RegisterScreen> {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(authProvider.errorMessage ?? 'Registration failed'),
-          backgroundColor: Colors.red,
         ),
       );
     }
@@ -100,11 +79,11 @@ class _RegisterScreenState extends State<RegisterScreen> {
       otp: _otpController.text.trim(),
     );
     if (!mounted) return;
+
     if (success) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
           content: Text('Registration successful! Please sign in.'),
-          backgroundColor: Colors.green,
         ),
       );
       Navigator.of(
@@ -114,7 +93,6 @@ class _RegisterScreenState extends State<RegisterScreen> {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(authProvider.errorMessage ?? 'Verification failed.'),
-          backgroundColor: Colors.red,
         ),
       );
     }
@@ -123,295 +101,278 @@ class _RegisterScreenState extends State<RegisterScreen> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      extendBodyBehindAppBar: true,
-      backgroundColor: Colors.transparent,
-      appBar: AppBar(
-        backgroundColor: Colors.transparent,
-        elevation: 0,
-        leading: IconButton(
-          icon: const Icon(Icons.arrow_back, color: Colors.white),
-          onPressed: () => Navigator.of(context).pop(),
-        ),
-      ),
-      body: Container(
-        decoration: const BoxDecoration(
-          gradient: LinearGradient(
-            begin: Alignment.topCenter,
-            end: Alignment.bottomCenter,
-            colors: [Color(0xFF1D4D8A), Color(0xFF4B8ED8), Color(0xFFD7E8FB)],
-            stops: [0.0, 0.45, 1.0],
-          ),
-        ),
-        child: Stack(
-          children: [
-            Positioned(
-              top: 20,
-              left: -40,
-              child: Container(
-                width: 200,
-                height: 200,
-                decoration: BoxDecoration(
-                  shape: BoxShape.circle,
-                  color: Colors.white.withOpacity(0.12),
-                ),
-              ),
-            ),
-            Positioned(
-              top: 120,
-              right: -60,
-              child: Container(
-                width: 180,
-                height: 180,
-                decoration: const BoxDecoration(
-                  shape: BoxShape.circle,
-                  gradient: RadialGradient(
-                    colors: [Color(0x40FFFFFF), Color(0x00FFFFFF)],
+      appBar: AppBar(title: const Text('Create account')),
+      body: SafeArea(
+        child: Center(
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.fromLTRB(20, 16, 20, 32),
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 520),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Text(
+                    _otpRequested ? 'Verify your email' : 'Join Onlium',
+                    style: Theme.of(context).textTheme.headlineMedium,
                   ),
-                ),
-              ),
-            ),
-            Positioned(
-              bottom: 20,
-              right: -50,
-              child: Container(
-                width: 220,
-                height: 220,
-                decoration: BoxDecoration(
-                  shape: BoxShape.circle,
-                  color: Colors.white.withOpacity(0.10),
-                ),
-              ),
-            ),
-            SafeArea(
-              child: SingleChildScrollView(
-                padding: const EdgeInsets.fromLTRB(24, 16, 24, 24),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    const SizedBox(height: 10),
-                    Center(
-                      child: Image.asset(
-                        'assets/images/Logos.png',
-                        height: 140,
-                        width: 140,
-                        fit: BoxFit.contain,
-                        errorBuilder: (context, error, stackTrace) {
-                          return const Icon(
-                            Icons.person_add,
-                            size: 90,
-                            color: Colors.white,
-                          );
-                        },
-                      ),
+                  const SizedBox(height: 8),
+                  Text(
+                    _otpRequested
+                        ? 'We sent a verification code to ${_emailController.text.trim()}.'
+                        : 'Create your student account to get started.',
+                    style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                      color: AppColors.mutedInk,
+                      height: 1.5,
                     ),
-                    const SizedBox(height: 20),
-                    Text(
-                      'Create Account',
-                      textAlign: TextAlign.center,
-                      style: TextStyle(
-                        fontSize: 35,
-                        fontWeight: FontWeight.bold,
-                        color: Colors.blue[50],
-                      ),
-                    ),
-                    const SizedBox(height: 6),
-                    Text(
-                      'Join the Onlium community and register an account to start your enrollment journey.',
-                      textAlign: TextAlign.center,
-                      style: TextStyle(
-                        fontSize: 18,
-                        color: Colors.blue[50]!.withOpacity(0.85),
-                        height: 1.5,
-                      ),
-                    ),
-                    const SizedBox(height: 28),
-                    Padding(
+                  ),
+                  const SizedBox(height: 22),
+                  Card(
+                    child: Padding(
                       padding: const EdgeInsets.all(20),
                       child: Form(
                         key: _formKey,
                         child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
                           children: [
-                            Row(
-                              children: [
-                                Expanded(
-                                  child: TextFormField(
-                                    controller: _firstNameController,
-                                    enabled: !_otpRequested,
-                                    decoration: _inputDecoration(
-                                      label: 'First Name',
-                                      icon: Icons.person,
+                            if (!_otpRequested) ...[
+                              Text(
+                                'Personal details',
+                                style: Theme.of(context).textTheme.titleMedium,
+                              ),
+                              const SizedBox(height: 16),
+                              LayoutBuilder(
+                                builder: (context, constraints) {
+                                  final fields = [
+                                    TextFormField(
+                                      controller: _firstNameController,
+                                      enabled: !_otpRequested,
+                                      textCapitalization:
+                                          TextCapitalization.words,
+                                      textInputAction: TextInputAction.next,
+                                      decoration: const InputDecoration(
+                                        labelText: 'First name',
+                                        prefixIcon: Icon(
+                                          Icons.person_outline_rounded,
+                                        ),
+                                      ),
+                                      validator: (value) =>
+                                          value == null || value.trim().isEmpty
+                                          ? 'First name is required'
+                                          : null,
                                     ),
-                                    validator: (value) {
-                                      if (value == null ||
-                                          value.trim().isEmpty) {
-                                        return 'First name is required';
-                                      }
-                                      return null;
-                                    },
-                                  ),
-                                ),
-                                const SizedBox(width: 12),
-                                Expanded(
-                                  child: TextFormField(
-                                    controller: _lastNameController,
-                                    enabled: !_otpRequested,
-                                    decoration: _inputDecoration(
-                                      label: 'Last Name',
-                                      icon: Icons.person,
+                                    TextFormField(
+                                      controller: _lastNameController,
+                                      enabled: !_otpRequested,
+                                      textCapitalization:
+                                          TextCapitalization.words,
+                                      textInputAction: TextInputAction.next,
+                                      decoration: const InputDecoration(
+                                        labelText: 'Last name',
+                                        prefixIcon: Icon(
+                                          Icons.person_outline_rounded,
+                                        ),
+                                      ),
+                                      validator: (value) =>
+                                          value == null || value.trim().isEmpty
+                                          ? 'Last name is required'
+                                          : null,
                                     ),
-                                    validator: (value) {
-                                      if (value == null ||
-                                          value.trim().isEmpty) {
-                                        return 'Last name is required';
-                                      }
-                                      return null;
-                                    },
+                                  ];
+                                  if (constraints.maxWidth < 390) {
+                                    return Column(
+                                      children: [
+                                        fields[0],
+                                        const SizedBox(height: 14),
+                                        fields[1],
+                                      ],
+                                    );
+                                  }
+                                  return Row(
+                                    children: [
+                                      Expanded(child: fields[0]),
+                                      const SizedBox(width: 12),
+                                      Expanded(child: fields[1]),
+                                    ],
+                                  );
+                                },
+                              ),
+                              const SizedBox(height: 14),
+                              TextFormField(
+                                controller: _emailController,
+                                enabled: !_otpRequested,
+                                keyboardType: TextInputType.emailAddress,
+                                textInputAction: TextInputAction.next,
+                                autofillHints: const [AutofillHints.email],
+                                decoration: const InputDecoration(
+                                  labelText: 'Email address',
+                                  prefixIcon: Icon(Icons.mail_outline_rounded),
+                                ),
+                                validator: (value) {
+                                  final email = value?.trim() ?? '';
+                                  if (email.isEmpty) {
+                                    return 'Please enter your email';
+                                  }
+                                  final emailRegex = RegExp(
+                                    r'^[\w\.-]+@([\w-]+\.)+[\w-]{2,4}$',
+                                  );
+                                  if (!emailRegex.hasMatch(email)) {
+                                    return 'Please enter a valid email';
+                                  }
+                                  return null;
+                                },
+                              ),
+                              const SizedBox(height: 14),
+                              TextFormField(
+                                controller: _passwordController,
+                                enabled: !_otpRequested,
+                                obscureText: _obscurePassword,
+                                autofillHints: const [
+                                  AutofillHints.newPassword,
+                                ],
+                                decoration: InputDecoration(
+                                  labelText: 'Password',
+                                  prefixIcon: const Icon(
+                                    Icons.lock_outline_rounded,
+                                  ),
+                                  suffixIcon: IconButton(
+                                    tooltip: _obscurePassword
+                                        ? 'Show password'
+                                        : 'Hide password',
+                                    icon: Icon(
+                                      _obscurePassword
+                                          ? Icons.visibility_outlined
+                                          : Icons.visibility_off_outlined,
+                                    ),
+                                    onPressed: () => setState(
+                                      () =>
+                                          _obscurePassword = !_obscurePassword,
+                                    ),
                                   ),
                                 ),
-                              ],
-                            ),
-                            const SizedBox(height: 18),
-                            TextFormField(
-                              controller: _emailController,
-                              enabled: !_otpRequested,
-                              keyboardType: TextInputType.emailAddress,
-                              decoration: _inputDecoration(
-                                label: 'Email',
-                                icon: Icons.email,
+                                validator: (value) {
+                                  if (value == null || value.isEmpty) {
+                                    return 'Please enter a password';
+                                  }
+                                  if (value.length < 6) {
+                                    return 'Minimum 6 characters';
+                                  }
+                                  return null;
+                                },
                               ),
-                              validator: (value) {
-                                if (value == null || value.trim().isEmpty) {
-                                  return 'Please enter your email';
-                                }
-
-                                final emailRegex = RegExp(
-                                  r'^[\w\.-]+@([\w-]+\.)+[\w-]{2,4}$',
-                                );
-
-                                if (!emailRegex.hasMatch(value.trim())) {
-                                  return 'Please enter a valid email';
-                                }
-
-                                return null;
-                              },
-                            ),
-                            const SizedBox(height: 18),
-                            TextFormField(
-                              controller: _passwordController,
-                              enabled: !_otpRequested,
-                              obscureText: _obscurePassword,
-                              decoration: _inputDecoration(
-                                label: 'Password',
-                                icon: Icons.lock,
-                                suffixIcon: IconButton(
-                                  icon: Icon(
-                                    _obscurePassword
-                                        ? Icons.visibility
-                                        : Icons.visibility_off,
+                              const SizedBox(height: 14),
+                              TextFormField(
+                                controller: _confirmPasswordController,
+                                enabled: !_otpRequested,
+                                obscureText: _obscureConfirmPassword,
+                                autofillHints: const [
+                                  AutofillHints.newPassword,
+                                ],
+                                decoration: InputDecoration(
+                                  labelText: 'Confirm password',
+                                  prefixIcon: const Icon(
+                                    Icons.lock_outline_rounded,
                                   ),
-                                  onPressed: () {
-                                    setState(() {
-                                      _obscurePassword = !_obscurePassword;
-                                    });
-                                  },
-                                ),
-                              ),
-                              validator: (value) {
-                                if (value == null || value.isEmpty) {
-                                  return 'Please enter a password';
-                                }
-                                if (value.length < 6) {
-                                  return 'Minimum 6 characters';
-                                }
-                                return null;
-                              },
-                            ),
-                            const SizedBox(height: 18),
-                            TextFormField(
-                              controller: _confirmPasswordController,
-                              enabled: !_otpRequested,
-                              obscureText: _obscureConfirmPassword,
-                              decoration: _inputDecoration(
-                                label: 'Confirm Password',
-                                icon: Icons.lock_outline,
-                                suffixIcon: IconButton(
-                                  icon: Icon(
-                                    _obscureConfirmPassword
-                                        ? Icons.visibility
-                                        : Icons.visibility_off,
+                                  suffixIcon: IconButton(
+                                    tooltip: _obscureConfirmPassword
+                                        ? 'Show password'
+                                        : 'Hide password',
+                                    icon: Icon(
+                                      _obscureConfirmPassword
+                                          ? Icons.visibility_outlined
+                                          : Icons.visibility_off_outlined,
+                                    ),
+                                    onPressed: () => setState(
+                                      () => _obscureConfirmPassword =
+                                          !_obscureConfirmPassword,
+                                    ),
                                   ),
-                                  onPressed: () {
-                                    setState(() {
-                                      _obscureConfirmPassword =
-                                          !_obscureConfirmPassword;
-                                    });
-                                  },
                                 ),
+                                validator: (value) {
+                                  if (value == null || value.isEmpty) {
+                                    return 'Please confirm your password';
+                                  }
+                                  if (value != _passwordController.text) {
+                                    return 'Passwords do not match';
+                                  }
+                                  return null;
+                                },
                               ),
-                              validator: (value) {
-                                if (value == null || value.isEmpty) {
-                                  return 'Please confirm your password';
-                                }
-                                if (value != _passwordController.text) {
-                                  return 'Passwords do not match';
-                                }
-                                return null;
-                              },
-                            ),
+                            ],
                             if (_otpRequested) ...[
-                              const SizedBox(height: 18),
+                              Text(
+                                'Email verification',
+                                style: Theme.of(context).textTheme.titleMedium,
+                              ),
+                              const SizedBox(height: 16),
                               TextFormField(
                                 controller: _otpController,
                                 keyboardType: TextInputType.number,
                                 textInputAction: TextInputAction.done,
-                                decoration: _inputDecoration(
-                                  label: 'Email verification code',
-                                  icon: Icons.verified_user_outlined,
+                                autofillHints: const [
+                                  AutofillHints.oneTimeCode,
+                                ],
+                                decoration: const InputDecoration(
+                                  labelText: 'Verification code',
+                                  prefixIcon: Icon(
+                                    Icons.verified_user_outlined,
+                                  ),
                                 ),
                                 validator: (value) =>
                                     value == null || value.trim().isEmpty
                                     ? 'Enter the verification code'
                                     : null,
                               ),
-                              const SizedBox(height: 8),
-                              const Text(
-                                'Check your email and enter the code to finish creating your student account.',
-                                textAlign: TextAlign.center,
-                                style: TextStyle(color: Colors.white),
+                              const SizedBox(height: 12),
+                              Container(
+                                padding: const EdgeInsets.all(14),
+                                decoration: BoxDecoration(
+                                  color: AppColors.paleCerulean,
+                                  borderRadius: BorderRadius.circular(14),
+                                ),
+                                child: const Row(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Icon(
+                                      Icons.info_outline_rounded,
+                                      color: AppColors.deepCerulean,
+                                    ),
+                                    SizedBox(width: 10),
+                                    Expanded(
+                                      child: Text(
+                                        'Check your email and enter the code to finish creating your student account.',
+                                        style: TextStyle(
+                                          color: AppColors.deepCerulean,
+                                          height: 1.4,
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                ),
                               ),
                             ],
-                            const SizedBox(height: 26),
+                            const SizedBox(height: 22),
                             Consumer<AuthProvider>(
                               builder: (context, authProvider, child) {
-                                if (authProvider.isLoading) {
-                                  return const Center(
-                                    child: CircularProgressIndicator(),
-                                  );
-                                }
-
                                 return SizedBox(
-                                  width: double.infinity,
-                                  child: ElevatedButton(
-                                    onPressed: _register,
-                                    style: ElevatedButton.styleFrom(
-                                      backgroundColor: const Color(0xFF1E4A8A),
-                                      foregroundColor: Colors.white,
-                                      padding: const EdgeInsets.symmetric(
-                                        vertical: 16,
-                                      ),
-                                      shape: RoundedRectangleBorder(
-                                        borderRadius: BorderRadius.circular(14),
-                                      ),
-                                    ),
-                                    child: Text(
-                                      _otpRequested
-                                          ? 'Verify and Create Account'
-                                          : 'Send Verification Code',
-                                      style: const TextStyle(
-                                        fontSize: 18,
-                                        fontWeight: FontWeight.bold,
-                                      ),
-                                    ),
+                                  height: 52,
+                                  child: FilledButton(
+                                    onPressed: authProvider.isLoading
+                                        ? null
+                                        : _register,
+                                    child: authProvider.isLoading
+                                        ? const SizedBox(
+                                            width: 22,
+                                            height: 22,
+                                            child: CircularProgressIndicator(
+                                              strokeWidth: 2,
+                                              color: Colors.white,
+                                            ),
+                                          )
+                                        : Text(
+                                            _otpRequested
+                                                ? 'Verify and create account'
+                                                : 'Send verification code',
+                                          ),
                                   ),
                                 );
                               },
@@ -420,38 +381,32 @@ class _RegisterScreenState extends State<RegisterScreen> {
                         ),
                       ),
                     ),
-                    const SizedBox(height: 22),
-                    Row(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      children: [
-                        Text(
-                          'Already have an account? ',
-                          style: TextStyle(
-                            color: const Color.fromARGB(
-                              255,
-                              25,
-                              90,
-                              137,
-                            ).withOpacity(0.9),
+                  ),
+                  const SizedBox(height: 20),
+                  Wrap(
+                    alignment: WrapAlignment.center,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: [
+                      Text(
+                        'Already have an account?',
+                        style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                          color: AppColors.mutedInk,
+                        ),
+                      ),
+                      TextButton(
+                        onPressed: () => Navigator.of(context).pushReplacement(
+                          MaterialPageRoute(
+                            builder: (_) => const LoginScreen(),
                           ),
                         ),
-                        TextButton(
-                          onPressed: () {
-                            Navigator.of(context).pushReplacement(
-                              MaterialPageRoute(
-                                builder: (context) => const LoginScreen(),
-                              ),
-                            );
-                          },
-                          child: const Text('Login'),
-                        ),
-                      ],
-                    ),
-                  ],
-                ),
+                        child: const Text('Sign in'),
+                      ),
+                    ],
+                  ),
+                ],
               ),
             ),
-          ],
+          ),
         ),
       ),
     );

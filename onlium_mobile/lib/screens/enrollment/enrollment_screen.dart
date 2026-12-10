@@ -1,7 +1,10 @@
 import 'dart:convert';
 import 'dart:typed_data';
 
+import 'package:android_file_picker/android_file_picker.dart';
 import 'package:file_picker/file_picker.dart';
+import 'package:flutter/foundation.dart'
+    show defaultTargetPlatform, TargetPlatform;
 import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
 import 'package:provider/provider.dart';
@@ -9,6 +12,7 @@ import 'package:provider/provider.dart';
 import '../../config/api_config.dart';
 import '../../models/enrollment.dart';
 import '../../providers/auth_provider.dart';
+import '../../theme/app_theme.dart';
 import 'continuing_enrollment.dart';
 import 'new_incoming_enrollment.dart';
 import 'transferee_enrollment.dart';
@@ -22,12 +26,42 @@ class EnrollmentScreen extends StatefulWidget {
   State<EnrollmentScreen> createState() => _EnrollmentScreenState();
 }
 
-class _EnrollmentScreenState extends State<EnrollmentScreen> {
-  EnrollmentStudentType? _selectedStudentType;
+class _EnrollmentScreenState extends State<EnrollmentScreen>
+    with RestorationMixin {
+  final RestorableIntN _selectedStudentTypeIndex = RestorableIntN(null);
   bool _isEligibilityLoading = true;
   String? _eligibilityError;
   List<EnrollmentStudentType> _availableStudentTypes = [];
   Map<String, dynamic>? _draftToResume;
+  Map<String, dynamic>? _previousEnrollment;
+
+  EnrollmentStudentType? get _selectedStudentType {
+    final index = _selectedStudentTypeIndex.value;
+    if (index == null ||
+        index < 0 ||
+        index >= EnrollmentStudentType.values.length) {
+      return null;
+    }
+    return EnrollmentStudentType.values[index];
+  }
+
+  set _selectedStudentType(EnrollmentStudentType? type) {
+    _selectedStudentTypeIndex.value = type?.index;
+  }
+
+  @override
+  String? get restorationId => 'enrollment_screen';
+
+  @override
+  void restoreState(RestorationBucket? oldBucket, bool initialRestore) {
+    registerForRestoration(_selectedStudentTypeIndex, 'selected_student_type');
+  }
+
+  @override
+  void dispose() {
+    _selectedStudentTypeIndex.dispose();
+    super.dispose();
+  }
 
   @override
   void initState() {
@@ -46,7 +80,10 @@ class _EnrollmentScreenState extends State<EnrollmentScreen> {
     }
 
     try {
-      final headers = {'Accept': 'application/json', 'Authorization': '******'};
+      final headers = {
+        'Accept': 'application/json',
+        'Authorization': 'Bearer $token',
+      };
       final responses = await Future.wait([
         http.get(
           Uri.parse('${ApiConfig.baseUrl}/api/Applications/type-eligibility'),
@@ -109,9 +146,33 @@ class _EnrollmentScreenState extends State<EnrollmentScreen> {
                   DateTime.fromMillisecondsSinceEpoch(0);
               return secondDate.compareTo(firstDate);
             });
+      final previousEnrollments =
+          decodedApplications
+              .whereType<Map>()
+              .map((item) => Map<String, dynamic>.from(item))
+              .where((application) {
+                final status =
+                    application['status']?.toString().toLowerCase();
+                return status == 'approved' ||
+                    status == 'completed' ||
+                    status == 'enrolled';
+              })
+              .toList()
+            ..sort((first, second) {
+              final firstDate =
+                  DateTime.tryParse(first['createdAt']?.toString() ?? '') ??
+                  DateTime.fromMillisecondsSinceEpoch(0);
+              final secondDate =
+                  DateTime.tryParse(second['createdAt']?.toString() ?? '') ??
+                  DateTime.fromMillisecondsSinceEpoch(0);
+              return secondDate.compareTo(firstDate);
+            });
       setState(() {
         _availableStudentTypes = types;
         _draftToResume = drafts.isEmpty ? null : drafts.first;
+        _previousEnrollment = previousEnrollments.isEmpty
+            ? null
+            : previousEnrollments.first;
         _isEligibilityLoading = false;
         _eligibilityError = null;
       });
@@ -148,28 +209,25 @@ class _EnrollmentScreenState extends State<EnrollmentScreen> {
         : '${_getStudentTypeDisplay(_selectedStudentType!)} Enrollment';
 
     return Scaffold(
-      body: Container(
-        decoration: const BoxDecoration(
-          gradient: LinearGradient(
-            begin: Alignment.topCenter,
-            end: Alignment.bottomCenter,
-            colors: [Color(0xFF3F7ED8), Color(0xFF8EC7FF), Color(0xFFD6ECFF)],
-          ),
-        ),
-        child: Scaffold(
-          backgroundColor: Colors.transparent,
-          appBar: AppBar(
-            title: Text(title),
-            backgroundColor: Colors.blue,
-            foregroundColor: Colors.white,
-            elevation: 0,
-            automaticallyImplyLeading: false,
-          ),
-          body: _selectedStudentType == null
-              ? _buildTypeSelection()
-              : _buildEnrollmentForm(),
-        ),
+      backgroundColor: AppColors.canvas,
+      appBar: AppBar(
+        title: Text(title),
+        automaticallyImplyLeading: false,
+        actions: [
+          if (_selectedStudentType != null)
+            IconButton(
+              tooltip: 'Change enrollment type',
+              onPressed: () {
+                setState(() => _selectedStudentType = null);
+                _loadTypeEligibility();
+              },
+              icon: const Icon(Icons.swap_horiz_rounded),
+            ),
+        ],
       ),
+      body: _selectedStudentType == null
+          ? _buildTypeSelection()
+          : _buildEnrollmentForm(),
     );
   }
 
@@ -211,18 +269,14 @@ class _EnrollmentScreenState extends State<EnrollmentScreen> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          const Text(
+          Text(
             'Choose your student type before continuing to enrollment.',
-            style: TextStyle(
-              fontSize: 18,
-              fontWeight: FontWeight.bold,
-              color: Colors.black87,
-            ),
+            style: Theme.of(context).textTheme.titleLarge,
           ),
           const SizedBox(height: 20),
           if (_draftToResume != null) ...[
             Card(
-              color: const Color(0xFFEFF6FF),
+              color: AppColors.paleCerulean,
               child: ListTile(
                 leading: const Icon(Icons.save_outlined),
                 title: const Text('Saved draft application'),
@@ -287,8 +341,11 @@ class _EnrollmentScreenState extends State<EnrollmentScreen> {
     IconData icon,
   ) {
     return Card(
-      elevation: 3,
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+      elevation: 0,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(20),
+        side: const BorderSide(color: AppColors.outline),
+      ),
       child: InkWell(
         borderRadius: BorderRadius.circular(12),
         onTap: () {
@@ -297,28 +354,27 @@ class _EnrollmentScreenState extends State<EnrollmentScreen> {
           });
         },
         child: Padding(
-          padding: const EdgeInsets.all(16),
+          padding: const EdgeInsets.all(18),
           child: Row(
             children: [
               CircleAvatar(
                 radius: 26,
-                backgroundColor: Colors.blue,
-                child: Icon(icon, color: Colors.white),
+                backgroundColor: AppColors.paleCerulean,
+                child: Icon(icon, color: AppColors.deepCerulean),
               ),
               const SizedBox(width: 16),
               Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
+                    Text(title, style: Theme.of(context).textTheme.titleMedium),
+                    const SizedBox(height: 8),
                     Text(
-                      title,
-                      style: const TextStyle(
-                        fontSize: 16,
-                        fontWeight: FontWeight.bold,
+                      subtitle,
+                      style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                        color: AppColors.mutedInk,
                       ),
                     ),
-                    const SizedBox(height: 8),
-                    Text(subtitle, style: TextStyle(color: Colors.grey[700])),
                   ],
                 ),
               ),
@@ -330,41 +386,33 @@ class _EnrollmentScreenState extends State<EnrollmentScreen> {
   }
 
   Widget _buildEnrollmentForm() {
-    return Column(
-      children: [
-        Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-          child: OutlinedButton.icon(
-            onPressed: () {
-              setState(() {
-                _selectedStudentType = null;
-              });
-              _loadTypeEligibility();
-            },
-            icon: const Icon(Icons.arrow_back),
-            label: const Text('Change Student Type'),
-            style: OutlinedButton.styleFrom(
-              foregroundColor: Colors.white,
-              side: const BorderSide(color: Colors.white),
-              minimumSize: const Size(double.infinity, 44),
-            ),
-          ),
-        ),
-        Expanded(child: _buildEnrollmentFormContent()),
-      ],
-    );
+    return _buildEnrollmentFormContent();
   }
 
   Widget _buildEnrollmentFormContent() {
+    final draft =
+        _draftToResume?['studentType']?.toString() ==
+            _toApiStudentType(_selectedStudentType!)
+        ? _draftToResume
+        : null;
     switch (_selectedStudentType!) {
       case EnrollmentStudentType.newIncoming:
-        return NewIncomingEnrollment(existingDraft: _draftToResume);
+        return NewIncomingEnrollment(existingDraft: draft);
       case EnrollmentStudentType.transferee:
-        return TransfereeEnrollment(existingDraft: _draftToResume);
+        return TransfereeEnrollment(existingDraft: draft);
       case EnrollmentStudentType.continuing:
-        return ContinuingEnrollment(existingDraft: _draftToResume);
+        return ContinuingEnrollment(
+          existingDraft: draft,
+          previousApplication: draft == null ? _previousEnrollment : null,
+        );
     }
   }
+
+  String _toApiStudentType(EnrollmentStudentType type) => switch (type) {
+    EnrollmentStudentType.newIncoming => 'NewIncoming',
+    EnrollmentStudentType.transferee => 'Transferee',
+    EnrollmentStudentType.continuing => 'Continuing',
+  };
 
   String _getStudentTypeDisplay(EnrollmentStudentType type) {
     switch (type) {
@@ -394,33 +442,84 @@ class BaseEnrollmentScreen extends StatefulWidget {
   State<BaseEnrollmentScreen> createState() => _BaseEnrollmentScreenState();
 }
 
-class _BaseEnrollmentScreenState extends State<BaseEnrollmentScreen> {
+class _BaseEnrollmentScreenState extends State<BaseEnrollmentScreen>
+    with RestorationMixin {
   final _formKey = GlobalKey<FormState>();
 
-  final _firstNameController = TextEditingController();
-  final _lastNameController = TextEditingController();
-  final _phoneNumberController = TextEditingController();
-  final _addressController = TextEditingController();
+  final _firstNameState = RestorableTextEditingController();
+  final _lastNameState = RestorableTextEditingController();
+  final _phoneNumberState = RestorableTextEditingController();
+  final _addressState = RestorableTextEditingController();
+  final _guardianFirstNameState = RestorableTextEditingController();
+  final _guardianLastNameState = RestorableTextEditingController();
+  final _guardianContactState = RestorableTextEditingController();
+  final _guardianAddressState = RestorableTextEditingController();
+  final _previousSchoolNameState = RestorableTextEditingController();
+  final _previousSchoolAddressState = RestorableTextEditingController();
+  final _previousProgramState = RestorableTextEditingController();
+  final _highSchoolNameState = RestorableTextEditingController();
+  final _highSchoolAddressState = RestorableTextEditingController();
+  final _graduationYearState = RestorableTextEditingController();
 
-  final _guardianFirstNameController = TextEditingController();
-  final _guardianLastNameController = TextEditingController();
-  final _guardianContactController = TextEditingController();
-  final _guardianAddressController = TextEditingController();
-  final _previousSchoolNameController = TextEditingController();
-  final _previousSchoolAddressController = TextEditingController();
-  final _previousProgramController = TextEditingController();
-  final _highSchoolNameController = TextEditingController();
-  final _highSchoolAddressController = TextEditingController();
-  final _graduationYearController = TextEditingController();
+  TextEditingController get _firstNameController => _firstNameState.value;
+  TextEditingController get _lastNameController => _lastNameState.value;
+  TextEditingController get _phoneNumberController => _phoneNumberState.value;
+  TextEditingController get _addressController => _addressState.value;
+  TextEditingController get _guardianFirstNameController =>
+      _guardianFirstNameState.value;
+  TextEditingController get _guardianLastNameController =>
+      _guardianLastNameState.value;
+  TextEditingController get _guardianContactController =>
+      _guardianContactState.value;
+  TextEditingController get _guardianAddressController =>
+      _guardianAddressState.value;
+  TextEditingController get _previousSchoolNameController =>
+      _previousSchoolNameState.value;
+  TextEditingController get _previousSchoolAddressController =>
+      _previousSchoolAddressState.value;
+  TextEditingController get _previousProgramController =>
+      _previousProgramState.value;
+  TextEditingController get _highSchoolNameController =>
+      _highSchoolNameState.value;
+  TextEditingController get _highSchoolAddressController =>
+      _highSchoolAddressState.value;
+  TextEditingController get _graduationYearController =>
+      _graduationYearState.value;
 
-  String? _guardianRelationship;
-  String? _selectedGender;
-  int _applicationYearLevel = 1;
-  int _applicationSemester = 1;
-  int? _previousYearLevel;
-  DateTime? _birthDate;
-  String? _selectedProgram;
-  Schedule _preferredSchedule = Schedule.morning;
+  final RestorableStringN _guardianRelationshipState = RestorableStringN(null);
+  final RestorableStringN _selectedGenderState = RestorableStringN(null);
+  final RestorableInt _applicationYearLevelState = RestorableInt(1);
+  final RestorableInt _applicationSemesterState = RestorableInt(1);
+  final RestorableIntN _previousYearLevelState = RestorableIntN(null);
+  final RestorableDateTimeN _birthDateState = RestorableDateTimeN(null);
+  final RestorableStringN _selectedProgramState = RestorableStringN(null);
+  final RestorableInt _preferredScheduleIndex = RestorableInt(0);
+  final RestorableStringN _savedDraftIdState = RestorableStringN(null);
+  final RestorableStringN _pendingPickerState = RestorableStringN(null);
+
+  String? get _guardianRelationship => _guardianRelationshipState.value;
+  set _guardianRelationship(String? value) =>
+      _guardianRelationshipState.value = value;
+  String? get _selectedGender => _selectedGenderState.value;
+  set _selectedGender(String? value) => _selectedGenderState.value = value;
+  int get _applicationYearLevel => _applicationYearLevelState.value;
+  set _applicationYearLevel(int value) =>
+      _applicationYearLevelState.value = value;
+  int get _applicationSemester => _applicationSemesterState.value;
+  set _applicationSemester(int value) =>
+      _applicationSemesterState.value = value;
+  int? get _previousYearLevel => _previousYearLevelState.value;
+  set _previousYearLevel(int? value) => _previousYearLevelState.value = value;
+  DateTime? get _birthDate => _birthDateState.value;
+  set _birthDate(DateTime? value) => _birthDateState.value = value;
+  String? get _selectedProgram => _selectedProgramState.value;
+  set _selectedProgram(String? value) => _selectedProgramState.value = value;
+  Schedule get _preferredSchedule =>
+      Schedule.values[_preferredScheduleIndex.value];
+  set _preferredSchedule(Schedule value) =>
+      _preferredScheduleIndex.value = value.index;
+  String? get _savedDraftId => _savedDraftIdState.value;
+  set _savedDraftId(String? value) => _savedDraftIdState.value = value;
 
   Uint8List? _profilePictureBytes;
   String? _profilePictureName;
@@ -428,8 +527,54 @@ class _BaseEnrollmentScreenState extends State<BaseEnrollmentScreen> {
   final Map<String, PlatformFile> _uploadedFiles = {};
 
   bool _isLoading = false;
-  String? _savedDraftId;
   bool get _isResumingDraft => widget.existingDraft != null;
+  bool get _hasUnsupportedSavedSemester =>
+      _isResumingDraft &&
+      widget.studentType != EnrollmentStudentType.newIncoming &&
+      _applicationSemester != 1 &&
+      _applicationSemester != 2;
+
+  @override
+  String? get restorationId =>
+      'enrollment_form_${widget.studentType.name}_${widget.existingDraft?['id'] ?? 'new'}';
+
+  @override
+  void restoreState(RestorationBucket? oldBucket, bool initialRestore) {
+    final hasRestoredForm = bucket?.contains('first_name') ?? false;
+    registerForRestoration(_firstNameState, 'first_name');
+    registerForRestoration(_lastNameState, 'last_name');
+    registerForRestoration(_phoneNumberState, 'phone_number');
+    registerForRestoration(_addressState, 'address');
+    registerForRestoration(_guardianFirstNameState, 'guardian_first_name');
+    registerForRestoration(_guardianLastNameState, 'guardian_last_name');
+    registerForRestoration(_guardianContactState, 'guardian_contact');
+    registerForRestoration(_guardianAddressState, 'guardian_address');
+    registerForRestoration(_previousSchoolNameState, 'previous_school_name');
+    registerForRestoration(
+      _previousSchoolAddressState,
+      'previous_school_address',
+    );
+    registerForRestoration(_previousProgramState, 'previous_program');
+    registerForRestoration(_highSchoolNameState, 'high_school_name');
+    registerForRestoration(_highSchoolAddressState, 'high_school_address');
+    registerForRestoration(_graduationYearState, 'graduation_year');
+    registerForRestoration(_guardianRelationshipState, 'guardian_relationship');
+    registerForRestoration(_selectedGenderState, 'gender');
+    registerForRestoration(_applicationYearLevelState, 'year_level');
+    registerForRestoration(_applicationSemesterState, 'semester');
+    registerForRestoration(_previousYearLevelState, 'previous_year_level');
+    registerForRestoration(_birthDateState, 'birth_date');
+    registerForRestoration(_selectedProgramState, 'program');
+    registerForRestoration(_preferredScheduleIndex, 'preferred_schedule');
+    registerForRestoration(_savedDraftIdState, 'saved_draft_id');
+    registerForRestoration(_pendingPickerState, 'pending_picker');
+    if (initialRestore && !hasRestoredForm) {
+      _initializeFromDraft();
+    }
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _restoreLostFilePickerData();
+    });
+  }
 
   final List<String> _availablePrograms = [
     'Bachelor of Science in Information Technology (BSIT)',
@@ -439,9 +584,7 @@ class _BaseEnrollmentScreenState extends State<BaseEnrollmentScreen> {
     'Bachelor of Science in Hospitality Management (BSHM)',
   ];
 
-  @override
-  void initState() {
-    super.initState();
+  void _initializeFromDraft() {
     final draft = widget.existingDraft;
     if (draft == null) return;
 
@@ -454,9 +597,13 @@ class _BaseEnrollmentScreenState extends State<BaseEnrollmentScreen> {
     _selectedGender = draft['gender']?.toString();
     _selectedProgram = _programFromCode(draft['programCode']?.toString() ?? '');
     _applicationYearLevel =
-        int.tryParse(draft['yearLevel']?.toString() ?? '') ?? 1;
+        widget.studentType == EnrollmentStudentType.newIncoming
+        ? 1
+        : int.tryParse(draft['yearLevel']?.toString() ?? '') ?? 1;
     _applicationSemester =
-        int.tryParse(draft['semester']?.toString() ?? '') ?? 1;
+        widget.studentType == EnrollmentStudentType.newIncoming
+        ? 1
+        : int.tryParse(draft['semester']?.toString() ?? '') ?? 1;
     _preferredSchedule = switch (draft['preferredSchedule']
         ?.toString()
         .toLowerCase()) {
@@ -497,20 +644,30 @@ class _BaseEnrollmentScreenState extends State<BaseEnrollmentScreen> {
 
   @override
   void dispose() {
-    _firstNameController.dispose();
-    _lastNameController.dispose();
-    _phoneNumberController.dispose();
-    _addressController.dispose();
-    _guardianFirstNameController.dispose();
-    _guardianLastNameController.dispose();
-    _guardianContactController.dispose();
-    _guardianAddressController.dispose();
-    _previousSchoolNameController.dispose();
-    _previousSchoolAddressController.dispose();
-    _previousProgramController.dispose();
-    _highSchoolNameController.dispose();
-    _highSchoolAddressController.dispose();
-    _graduationYearController.dispose();
+    _firstNameState.dispose();
+    _lastNameState.dispose();
+    _phoneNumberState.dispose();
+    _addressState.dispose();
+    _guardianFirstNameState.dispose();
+    _guardianLastNameState.dispose();
+    _guardianContactState.dispose();
+    _guardianAddressState.dispose();
+    _previousSchoolNameState.dispose();
+    _previousSchoolAddressState.dispose();
+    _previousProgramState.dispose();
+    _highSchoolNameState.dispose();
+    _highSchoolAddressState.dispose();
+    _graduationYearState.dispose();
+    _guardianRelationshipState.dispose();
+    _selectedGenderState.dispose();
+    _applicationYearLevelState.dispose();
+    _applicationSemesterState.dispose();
+    _previousYearLevelState.dispose();
+    _birthDateState.dispose();
+    _selectedProgramState.dispose();
+    _preferredScheduleIndex.dispose();
+    _savedDraftIdState.dispose();
+    _pendingPickerState.dispose();
     super.dispose();
   }
 
@@ -585,35 +742,107 @@ class _BaseEnrollmentScreenState extends State<BaseEnrollmentScreen> {
   }
 
   Future<void> _pickProfilePicture() async {
-    final result = await FilePicker.pickFiles(
-      type: FileType.custom,
-      allowedExtensions: ['jpg', 'jpeg', 'png'],
-      withData: true,
-    );
-
-    if (result != null && result.files.single.bytes != null) {
-      setState(() {
-        _profilePictureBytes = result.files.single.bytes!;
-        _profilePictureName = result.files.single.name;
-      });
+    _pendingPickerState.value = 'profile_picture';
+    try {
+      final result = await FilePicker.pickFiles(
+        type: FileType.custom,
+        allowedExtensions: ['jpg', 'jpeg', 'png'],
+      );
+      if (!mounted) return;
+      if (result.isNotEmpty) {
+        await _applyPickedProfilePicture(result.first);
+      }
+    } catch (error) {
+      _showPickerError(error);
+    } finally {
+      if (mounted) _pendingPickerState.value = null;
     }
   }
 
   Future<void> _uploadFile(String documentType) async {
-    final result = await FilePicker.pickFiles(
-      type: FileType.custom,
-      allowedExtensions: ['pdf'],
-      withData: true,
-    );
-
-    if (result != null) {
-      final file = result.files.single;
-      if (file.bytes != null) {
+    _pendingPickerState.value = documentType;
+    try {
+      final result = await FilePicker.pickFiles(
+        type: FileType.custom,
+        allowedExtensions: ['pdf'],
+      );
+      if (!mounted) return;
+      if (result.isNotEmpty) {
         setState(() {
-          _uploadedFiles[documentType] = file;
+          _uploadedFiles[documentType] = result.first;
         });
       }
+    } catch (error) {
+      _showPickerError(error);
+    } finally {
+      if (mounted) _pendingPickerState.value = null;
     }
+  }
+
+  Future<void> _restoreLostFilePickerData() async {
+    final pendingPicker = _pendingPickerState.value;
+    if (pendingPicker == null ||
+        defaultTargetPlatform != TargetPlatform.android) {
+      return;
+    }
+
+    final platform = FilePickerPlatform.instance;
+    if (platform is! FilePickerAndroid) return;
+
+    try {
+      final lost = await platform.retrieveLostData();
+      if (!mounted) return;
+
+      final exception = lost?.exception;
+      if (exception != null) {
+        _pendingPickerState.value = null;
+        _showPickerError(exception);
+        return;
+      }
+
+      final files = lost?.files ?? const [];
+      if (files.isEmpty) {
+        _pendingPickerState.value = null;
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text(
+              'File selection was interrupted. Please choose again.',
+            ),
+          ),
+        );
+        return;
+      }
+
+      final file = files.first;
+      if (pendingPicker == 'profile_picture') {
+        await _applyPickedProfilePicture(file);
+      } else if (widget.requiredDocuments.contains(pendingPicker)) {
+        setState(() {
+          _uploadedFiles[pendingPicker] = file;
+        });
+      }
+      _pendingPickerState.value = null;
+    } catch (error) {
+      if (!mounted) return;
+      _pendingPickerState.value = null;
+      _showPickerError(error);
+    }
+  }
+
+  Future<void> _applyPickedProfilePicture(PlatformFile file) async {
+    final bytes = await file.readAsBytes();
+    if (!mounted) return;
+    setState(() {
+      _profilePictureBytes = bytes;
+      _profilePictureName = file.name;
+    });
+  }
+
+  void _showPickerError(Object error) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text('Could not select the file: $error')),
+    );
   }
 
   Future<void> _uploadRequirementFile({
@@ -783,8 +1012,12 @@ class _BaseEnrollmentScreenState extends State<BaseEnrollmentScreen> {
           body: jsonEncode({
             'studentType': _toApiStudentType(widget.studentType),
             'programCode': _programToCode(_selectedProgram!),
-            'yearLevel': _applicationYearLevel,
-            'semester': _applicationSemester,
+            'yearLevel': widget.studentType == EnrollmentStudentType.newIncoming
+                ? 1
+                : _applicationYearLevel,
+            'semester': widget.studentType == EnrollmentStudentType.newIncoming
+                ? 1
+                : _applicationSemester,
             'preferredSchedule': _scheduleToApi(_preferredSchedule),
             'firstName': _firstNameController.text.trim(),
             'lastName': _lastNameController.text.trim(),
@@ -893,13 +1126,14 @@ class _BaseEnrollmentScreenState extends State<BaseEnrollmentScreen> {
 
       for (final doc in widget.requiredDocuments) {
         final file = _uploadedFiles[doc];
-        if (file == null || file.bytes == null) continue;
+        if (file == null) continue;
+        final bytes = await file.readAsBytes();
 
         await _uploadRequirementFile(
           token: token,
           applicationId: applicationId,
           requirementType: _documentToApiRequirementType(doc),
-          bytes: file.bytes!,
+          bytes: bytes,
           fileName: file.name,
         );
       }
@@ -970,6 +1204,19 @@ class _BaseEnrollmentScreenState extends State<BaseEnrollmentScreen> {
                 ),
               ),
             ],
+            if (_hasUnsupportedSavedSemester) ...[
+              const SizedBox(height: 10),
+              const Card(
+                color: Color(0xFFFEF2F2),
+                child: Padding(
+                  padding: EdgeInsets.all(12),
+                  child: Text(
+                    'This saved draft uses a semester that is not offered. Contact the Registrar for help.',
+                    style: TextStyle(color: Colors.red),
+                  ),
+                ),
+              ),
+            ],
             const SizedBox(height: 16),
             _buildPersonalInfoSection(),
             const SizedBox(height: 24),
@@ -1019,9 +1266,11 @@ class _BaseEnrollmentScreenState extends State<BaseEnrollmentScreen> {
               SizedBox(
                 width: double.infinity,
                 child: ElevatedButton(
-                  onPressed: _submitEnrollment,
+                  onPressed: _hasUnsupportedSavedSemester
+                      ? null
+                      : _submitEnrollment,
                   style: ElevatedButton.styleFrom(
-                    backgroundColor: Colors.blue,
+                    backgroundColor: AppColors.cerulean,
                     foregroundColor: Colors.white,
                     padding: const EdgeInsets.symmetric(vertical: 16),
                     shape: RoundedRectangleBorder(
@@ -1060,7 +1309,7 @@ class _BaseEnrollmentScreenState extends State<BaseEnrollmentScreen> {
         borderRadius: BorderRadius.circular(12),
         boxShadow: [
           BoxShadow(
-            color: Colors.grey.withOpacity(0.1),
+            color: Colors.grey.withValues(alpha: 0.1),
             blurRadius: 4,
             offset: const Offset(0, 2),
           ),
@@ -1114,7 +1363,7 @@ class _BaseEnrollmentScreenState extends State<BaseEnrollmentScreen> {
           ),
           const SizedBox(height: 16),
           DropdownButtonFormField<String>(
-            value: _selectedGender,
+            initialValue: _selectedGender,
             isExpanded: true,
             decoration: _buildInputDecoration('Gender', Icons.person_outline),
             items: const [
@@ -1173,7 +1422,7 @@ class _BaseEnrollmentScreenState extends State<BaseEnrollmentScreen> {
         borderRadius: BorderRadius.circular(12),
         boxShadow: [
           BoxShadow(
-            color: Colors.grey.withOpacity(0.1),
+            color: Colors.grey.withValues(alpha: 0.1),
             blurRadius: 4,
             offset: const Offset(0, 2),
           ),
@@ -1222,7 +1471,7 @@ class _BaseEnrollmentScreenState extends State<BaseEnrollmentScreen> {
           ),
           const SizedBox(height: 16),
           DropdownButtonFormField<String>(
-            value: _guardianRelationship,
+            initialValue: _guardianRelationship,
             isExpanded: true,
             decoration: _buildInputDecoration(
               'Relationship to Student',
@@ -1317,7 +1566,7 @@ class _BaseEnrollmentScreenState extends State<BaseEnrollmentScreen> {
         borderRadius: BorderRadius.circular(12),
         boxShadow: [
           BoxShadow(
-            color: Colors.grey.withOpacity(0.1),
+            color: Colors.grey.withValues(alpha: 0.1),
             blurRadius: 4,
             offset: const Offset(0, 2),
           ),
@@ -1448,25 +1697,52 @@ class _BaseEnrollmentScreenState extends State<BaseEnrollmentScreen> {
             ),
           ],
           const SizedBox(height: 14),
-          DropdownButtonFormField<int>(
-            initialValue: _applicationSemester,
-            decoration: _buildInputDecoration(
-              'Enrollment Semester',
-              Icons.event_note_outlined,
+          if (widget.studentType == EnrollmentStudentType.newIncoming) ...[
+            TextFormField(
+              initialValue: '1st Year',
+              readOnly: true,
+              decoration: _buildInputDecoration(
+                'Year Level',
+                Icons.stairs_outlined,
+              ),
             ),
-            items: const [
-              DropdownMenuItem(value: 1, child: Text('1st Semester')),
-              DropdownMenuItem(value: 2, child: Text('2nd Semester')),
-              DropdownMenuItem(value: 3, child: Text('Summer')),
-            ],
-            onChanged: _isResumingDraft
-                ? null
-                : (value) {
-                    if (value != null) {
-                      setState(() => _applicationSemester = value);
-                    }
-                  },
-          ),
+            const SizedBox(height: 14),
+            TextFormField(
+              initialValue: '1st Semester',
+              readOnly: true,
+              decoration: _buildInputDecoration(
+                'Enrollment Semester',
+                Icons.event_note_outlined,
+              ),
+            ),
+          ] else if (_hasUnsupportedSavedSemester)
+            TextFormField(
+              initialValue: 'Unsupported saved semester',
+              readOnly: true,
+              decoration: _buildInputDecoration(
+                'Enrollment Semester',
+                Icons.event_note_outlined,
+              ),
+            )
+          else
+            DropdownButtonFormField<int>(
+              initialValue: _applicationSemester,
+              decoration: _buildInputDecoration(
+                'Enrollment Semester',
+                Icons.event_note_outlined,
+              ),
+              items: const [
+                DropdownMenuItem(value: 1, child: Text('1st Semester')),
+                DropdownMenuItem(value: 2, child: Text('2nd Semester')),
+              ],
+              onChanged: _isResumingDraft
+                  ? null
+                  : (value) {
+                      if (value != null) {
+                        setState(() => _applicationSemester = value);
+                      }
+                    },
+            ),
         ],
       ),
     );
@@ -1480,7 +1756,7 @@ class _BaseEnrollmentScreenState extends State<BaseEnrollmentScreen> {
         borderRadius: BorderRadius.circular(12),
         boxShadow: [
           BoxShadow(
-            color: Colors.grey.withOpacity(0.1),
+            color: Colors.grey.withValues(alpha: 0.1),
             blurRadius: 4,
             offset: const Offset(0, 2),
           ),
@@ -1489,7 +1765,7 @@ class _BaseEnrollmentScreenState extends State<BaseEnrollmentScreen> {
       child: Column(
         children: [
           DropdownButtonFormField<String>(
-            value: _selectedProgram,
+            initialValue: _selectedProgram,
             isExpanded: true,
             decoration: _buildInputDecoration('Select Program', Icons.school),
             items: _availablePrograms.map((program) {
@@ -1511,7 +1787,7 @@ class _BaseEnrollmentScreenState extends State<BaseEnrollmentScreen> {
           ),
           const SizedBox(height: 16),
           DropdownButtonFormField<Schedule>(
-            value: _preferredSchedule,
+            initialValue: _preferredSchedule,
             isExpanded: true,
             decoration: _buildInputDecoration(
               'Preferred Schedule',
@@ -1544,7 +1820,7 @@ class _BaseEnrollmentScreenState extends State<BaseEnrollmentScreen> {
         borderRadius: BorderRadius.circular(12),
         boxShadow: [
           BoxShadow(
-            color: Colors.grey.withOpacity(0.1),
+            color: Colors.grey.withValues(alpha: 0.1),
             blurRadius: 4,
             offset: const Offset(0, 2),
           ),
@@ -1581,7 +1857,7 @@ class _BaseEnrollmentScreenState extends State<BaseEnrollmentScreen> {
             icon: const Icon(Icons.camera_alt),
             label: const Text('Upload 1x1 / 2x2 Picture'),
             style: ElevatedButton.styleFrom(
-              backgroundColor: Colors.blue,
+              backgroundColor: AppColors.cerulean,
               foregroundColor: Colors.white,
             ),
           ),
@@ -1604,7 +1880,7 @@ class _BaseEnrollmentScreenState extends State<BaseEnrollmentScreen> {
         borderRadius: BorderRadius.circular(12),
         boxShadow: [
           BoxShadow(
-            color: Colors.grey.withOpacity(0.1),
+            color: Colors.grey.withValues(alpha: 0.1),
             blurRadius: 4,
             offset: const Offset(0, 2),
           ),

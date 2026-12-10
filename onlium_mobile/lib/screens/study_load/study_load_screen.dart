@@ -6,16 +6,20 @@ import 'package:provider/provider.dart';
 
 import '../../config/api_config.dart';
 import '../../providers/auth_provider.dart';
+import '../../services/data_sync_service.dart';
+import '../../theme/app_theme.dart';
 
 class StudyLoadScreen extends StatefulWidget {
-  const StudyLoadScreen({super.key});
+  const StudyLoadScreen({super.key, this.isActive = true});
+
+  final bool isActive;
 
   @override
   State<StudyLoadScreen> createState() => _StudyLoadScreenState();
 }
 
 class _StudyLoadScreenState extends State<StudyLoadScreen>
-    with SingleTickerProviderStateMixin {
+    with SingleTickerProviderStateMixin, DataSyncAware<StudyLoadScreen> {
   static const _programs = ['BSIT', 'BSCS', 'BSBA', 'BSA', 'BSHM'];
   static const _yearLevels = [1, 2, 3, 4];
   static const _semesters = [1, 2, 3];
@@ -38,13 +42,36 @@ class _StudyLoadScreenState extends State<StudyLoadScreen>
   List<Map<String, dynamic>> _previewSubjects = [];
 
   @override
+  bool get isDataSyncActive => widget.isActive;
+
+  @override
+  void onDataSync() {
+    if (_isLoadingMyStudyLoad) return;
+    _loadMyStudyLoad();
+    if (_hasRequestedPreview && !_isLoadingPreview) {
+      _loadCurriculumPreview();
+    }
+  }
+
+  @override
   void initState() {
     super.initState();
     _tabController = TabController(length: 2, vsync: this)
       ..addListener(_onTabChanged);
-    WidgetsBinding.instance.addPostFrameCallback((_) {
+    if (widget.isActive) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        _loadMyStudyLoad();
+      });
+    }
+  }
+
+  @override
+  void didUpdateWidget(covariant StudyLoadScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.isActive && !oldWidget.isActive) {
       _loadMyStudyLoad();
-    });
+      if (_hasRequestedPreview) _loadCurriculumPreview();
+    }
   }
 
   @override
@@ -360,7 +387,7 @@ class _StudyLoadScreenState extends State<StudyLoadScreen>
     child: Row(
       children: [
         CircleAvatar(
-          backgroundColor: Colors.blue[700],
+          backgroundColor: AppColors.cerulean,
           child: const Icon(Icons.school, color: Colors.white),
         ),
         const SizedBox(width: 12),
@@ -383,7 +410,7 @@ class _StudyLoadScreenState extends State<StudyLoadScreen>
                     : '$_currentProgramCode • ${_yearLabel(_currentYearLevel)} • ${_semesterLabel(_currentSemester)}',
                 style: const TextStyle(
                   fontSize: 16,
-                  color: Color(0xFF1E4A8A),
+                  color: AppColors.deepCerulean,
                   fontWeight: FontWeight.bold,
                 ),
               ),
@@ -392,7 +419,7 @@ class _StudyLoadScreenState extends State<StudyLoadScreen>
                 Text(
                   'Assigned section: $_sectionCode',
                   style: const TextStyle(
-                    color: Color(0xFF2563EB),
+                    color: AppColors.cerulean,
                     fontSize: 14,
                     fontWeight: FontWeight.bold,
                   ),
@@ -466,7 +493,7 @@ class _StudyLoadScreenState extends State<StudyLoadScreen>
         child: _buildSummaryItem(
           label: 'Subjects',
           value: '$subjects',
-          color: const Color(0xFF2563EB),
+          color: AppColors.cerulean,
           icon: Icons.menu_book,
         ),
       ),
@@ -535,10 +562,13 @@ class _StudyLoadScreenState extends State<StudyLoadScreen>
                 height: 38,
                 alignment: Alignment.center,
                 decoration: BoxDecoration(
-                  color: const Color(0xFFDBEAFE),
+                  color: AppColors.paleCerulean,
                   borderRadius: BorderRadius.circular(8),
                 ),
-                child: const Icon(Icons.menu_book, color: Color(0xFF1D4ED8)),
+                child: const Icon(
+                  Icons.menu_book,
+                  color: AppColors.deepCerulean,
+                ),
               ),
               const SizedBox(width: 12),
               Expanded(
@@ -548,7 +578,7 @@ class _StudyLoadScreenState extends State<StudyLoadScreen>
                     Text(
                       code,
                       style: const TextStyle(
-                        color: Color(0xFF2563EB),
+                        color: AppColors.cerulean,
                         fontSize: 14,
                         fontWeight: FontWeight.bold,
                       ),
@@ -864,7 +894,7 @@ class _StudyLoadScreenState extends State<StudyLoadScreen>
           child: ElevatedButton(
             onPressed: _isLoadingPreview ? null : _loadCurriculumPreview,
             style: ElevatedButton.styleFrom(
-              backgroundColor: const Color(0xFF1D4ED8),
+              backgroundColor: AppColors.cerulean,
               foregroundColor: Colors.white,
               padding: const EdgeInsets.symmetric(vertical: 12),
             ),
@@ -959,11 +989,8 @@ class _StudyLoadScreenState extends State<StudyLoadScreen>
     final authProvider = context.watch<AuthProvider>();
     if (!authProvider.isAuthenticated) {
       return Scaffold(
-        appBar: AppBar(
-          title: const Text('Study Load'),
-          backgroundColor: Colors.blue,
-          foregroundColor: Colors.white,
-        ),
+        appBar: AppBar(title: const Text('Study Load')),
+        backgroundColor: AppColors.canvas,
         body: const Center(
           child: Padding(
             padding: EdgeInsets.all(24),
@@ -977,10 +1004,9 @@ class _StudyLoadScreenState extends State<StudyLoadScreen>
     }
 
     return Scaffold(
+      backgroundColor: AppColors.canvas,
       appBar: AppBar(
         title: const Text('Study Load'),
-        backgroundColor: Colors.blue,
-        foregroundColor: Colors.white,
         automaticallyImplyLeading: false,
         bottom: TabBar(
           controller: _tabController,
@@ -990,21 +1016,12 @@ class _StudyLoadScreenState extends State<StudyLoadScreen>
           ],
         ),
       ),
-      body: Container(
-        decoration: const BoxDecoration(
-          gradient: LinearGradient(
-            begin: Alignment.topCenter,
-            end: Alignment.bottomCenter,
-            colors: [Color(0xFFEFF6FF), Color(0xFFF8FBFF)],
-          ),
-        ),
-        child: TabBarView(
-          controller: _tabController,
-          children: [
-            _buildMyStudyLoadTab(authProvider),
-            _buildCurriculumPreviewTab(),
-          ],
-        ),
+      body: TabBarView(
+        controller: _tabController,
+        children: [
+          _buildMyStudyLoadTab(authProvider),
+          _buildCurriculumPreviewTab(),
+        ],
       ),
     );
   }

@@ -2,9 +2,8 @@ import 'dart:convert';
 
 import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
-import 'package:shared_preferences/shared_preferences.dart';
-
 import '../config/api_config.dart';
+import '../services/auth_session_storage.dart';
 
 class StudentResourcesProvider extends ChangeNotifier {
   bool _isLoading = false;
@@ -32,8 +31,7 @@ class StudentResourcesProvider extends ChangeNotifier {
     notifyListeners();
 
     try {
-      final prefs = await SharedPreferences.getInstance();
-      final token = prefs.getString('token');
+      final token = await AuthSessionStorage.getToken();
 
       if (token == null || token.isEmpty) {
         _resources = [];

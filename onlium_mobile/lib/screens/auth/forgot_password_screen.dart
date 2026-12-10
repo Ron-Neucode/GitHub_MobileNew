@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
 
 import '../../config/api_config.dart';
+import '../../theme/app_theme.dart';
 
 class ForgotPasswordScreen extends StatefulWidget {
   const ForgotPasswordScreen({super.key});
@@ -56,6 +57,7 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
         body: jsonEncode({'email': email}),
       );
 
+      if (!mounted) return;
       final data = _tryDecode(response.body);
 
       if (response.statusCode == 200) {
@@ -73,9 +75,11 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
         );
       }
     } catch (e) {
+      if (!mounted) return;
       _showMessage('Unable to connect to server: $e', isError: true);
     }
 
+    if (!mounted) return;
     setState(() {
       _isLoading = false;
     });
@@ -124,6 +128,7 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
         }),
       );
 
+      if (!mounted) return;
       final data = _tryDecode(response.body);
 
       if (response.statusCode == 200) {
@@ -147,6 +152,7 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
         );
       }
     } catch (e) {
+      if (!mounted) return;
       _showMessage('Unable to connect to server: $e', isError: true);
     }
 
@@ -179,7 +185,7 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
         content: Text(message),
-        backgroundColor: isError ? Colors.red : Colors.green,
+        backgroundColor: isError ? AppColors.error : AppColors.teal,
       ),
     );
   }
@@ -187,201 +193,205 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      backgroundColor: const Color(0xFFEAF4FF),
-      appBar: AppBar(
-        title: const Text('Forgot Password'),
-        backgroundColor: const Color(0xFF1E63B6),
-        foregroundColor: Colors.white,
-      ),
-      body: Center(
-        child: SingleChildScrollView(
-          padding: const EdgeInsets.all(20),
-          child: Container(
-            width: double.infinity,
-            constraints: const BoxConstraints(maxWidth: 430),
-            padding: const EdgeInsets.all(22),
-            decoration: BoxDecoration(
-              color: Colors.white,
-              borderRadius: BorderRadius.circular(18),
-              boxShadow: [
-                BoxShadow(
-                  color: Colors.black.withOpacity(0.08),
-                  blurRadius: 16,
-                  offset: const Offset(0, 8),
-                ),
-              ],
-            ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                const Center(
-                  child: Icon(
-                    Icons.lock_reset_rounded,
-                    size: 56,
-                    color: Color(0xFF1E63B6),
-                  ),
-                ),
-                const SizedBox(height: 14),
-                const Center(
-                  child: Text(
-                    'Reset Your Password',
-                    style: TextStyle(
-                      fontSize: 22,
-                      fontWeight: FontWeight.bold,
-                      color: Color(0xFF102A43),
-                    ),
-                  ),
-                ),
-                const SizedBox(height: 8),
-                const Center(
-                  child: Text(
-                    'Enter your registered email address to request a reset code.',
-                    textAlign: TextAlign.center,
-                    style: TextStyle(fontSize: 14, color: Color(0xFF627D98)),
-                  ),
-                ),
-                const SizedBox(height: 24),
-
-                TextField(
-                  controller: _emailController,
-                  keyboardType: TextInputType.emailAddress,
-                  enabled: !_isLoading,
-                  decoration: const InputDecoration(
-                    labelText: 'Email Address',
-                    prefixIcon: Icon(Icons.email_outlined),
-                    border: OutlineInputBorder(),
-                  ),
-                ),
-
-                const SizedBox(height: 14),
-
-                SizedBox(
-                  width: double.infinity,
-                  child: ElevatedButton.icon(
-                    onPressed: _isLoading ? null : _requestResetCode,
-                    icon: const Icon(Icons.send_rounded),
-                    label: Text(
-                      _codeRequested ? 'Resend Reset Code' : 'Send Reset Code',
-                    ),
-                    style: ElevatedButton.styleFrom(
-                      backgroundColor: const Color(0xFF1E63B6),
-                      foregroundColor: Colors.white,
-                      padding: const EdgeInsets.symmetric(vertical: 14),
-                    ),
-                  ),
-                ),
-
-                if (_message != null) ...[
-                  const SizedBox(height: 12),
-                  Text(
-                    _message!,
-                    style: const TextStyle(
-                      color: Color(0xFF334E68),
-                      fontSize: 13,
-                    ),
-                  ),
-                ],
-
-                if (_devResetCode != null) ...[
-                  const SizedBox(height: 12),
-                  Container(
-                    width: double.infinity,
-                    padding: const EdgeInsets.all(12),
-                    decoration: BoxDecoration(
-                      color: const Color(0xFFFFF7E6),
-                      borderRadius: BorderRadius.circular(10),
-                      border: Border.all(color: const Color(0xFFFFC857)),
-                    ),
-                    child: Text(
-                      'Development reset code: $_devResetCode',
-                      style: const TextStyle(
-                        color: Color(0xFF8A5A00),
-                        fontWeight: FontWeight.bold,
+      appBar: AppBar(title: const Text('Account recovery')),
+      body: SafeArea(
+        child: Center(
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.fromLTRB(20, 20, 20, 32),
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 460),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Center(
+                    child: Container(
+                      width: 68,
+                      height: 68,
+                      decoration: BoxDecoration(
+                        color: AppColors.paleCerulean,
+                        borderRadius: BorderRadius.circular(22),
+                      ),
+                      child: const Icon(
+                        Icons.lock_reset_rounded,
+                        size: 34,
+                        color: AppColors.deepCerulean,
                       ),
                     ),
                   ),
-                ],
-
-                if (_codeRequested) ...[
-                  const SizedBox(height: 24),
-                  const Divider(),
-                  const SizedBox(height: 14),
-
-                  const Text(
-                    'Enter Reset Code',
-                    style: TextStyle(
-                      fontSize: 16,
-                      fontWeight: FontWeight.bold,
-                      color: Color(0xFF102A43),
-                    ),
-                  ),
-                  const SizedBox(height: 12),
-
-                  TextField(
-                    controller: _resetCodeController,
-                    keyboardType: TextInputType.number,
-                    enabled: !_isLoading,
-                    maxLength: 6,
-                    decoration: const InputDecoration(
-                      labelText: 'Reset Code',
-                      prefixIcon: Icon(Icons.pin_outlined),
-                      border: OutlineInputBorder(),
-                      counterText: '',
-                    ),
-                  ),
-
-                  const SizedBox(height: 12),
-
-                  TextField(
-                    controller: _newPasswordController,
-                    obscureText: true,
-                    enabled: !_isLoading,
-                    decoration: const InputDecoration(
-                      labelText: 'New Password',
-                      prefixIcon: Icon(Icons.lock_outline),
-                      border: OutlineInputBorder(),
-                    ),
-                  ),
-
-                  const SizedBox(height: 12),
-
-                  TextField(
-                    controller: _confirmPasswordController,
-                    obscureText: true,
-                    enabled: !_isLoading,
-                    decoration: const InputDecoration(
-                      labelText: 'Confirm New Password',
-                      prefixIcon: Icon(Icons.lock_reset_outlined),
-                      border: OutlineInputBorder(),
-                    ),
-                  ),
-
                   const SizedBox(height: 18),
-
-                  SizedBox(
-                    width: double.infinity,
-                    child: ElevatedButton.icon(
-                      onPressed: _isLoading ? null : _resetPassword,
-                      icon: _isLoading
-                          ? const SizedBox(
-                              width: 18,
-                              height: 18,
-                              child: CircularProgressIndicator(
-                                strokeWidth: 2,
-                                color: Colors.white,
+                  Text(
+                    _codeRequested
+                        ? 'Choose a new password'
+                        : 'Reset your password',
+                    textAlign: TextAlign.center,
+                    style: Theme.of(context).textTheme.headlineSmall,
+                  ),
+                  const SizedBox(height: 8),
+                  Text(
+                    _codeRequested
+                        ? 'Enter the code we sent and create a new password for your account.'
+                        : 'Enter your registered email and we’ll send you a code to reset your password.',
+                    textAlign: TextAlign.center,
+                    style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                      color: AppColors.mutedInk,
+                      height: 1.5,
+                    ),
+                  ),
+                  const SizedBox(height: 24),
+                  Card(
+                    child: Padding(
+                      padding: const EdgeInsets.all(20),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          TextField(
+                            controller: _emailController,
+                            keyboardType: TextInputType.emailAddress,
+                            textInputAction: TextInputAction.done,
+                            autofillHints: const [AutofillHints.email],
+                            enabled: !_isLoading,
+                            decoration: const InputDecoration(
+                              labelText: 'Email address',
+                              prefixIcon: Icon(Icons.mail_outline_rounded),
+                            ),
+                            onSubmitted: (_) {
+                              if (!_codeRequested && !_isLoading) {
+                                _requestResetCode();
+                              }
+                            },
+                          ),
+                          const SizedBox(height: 14),
+                          SizedBox(
+                            height: 50,
+                            child: FilledButton.icon(
+                              onPressed: _isLoading ? null : _requestResetCode,
+                              icon: _isLoading && !_codeRequested
+                                  ? const SizedBox(
+                                      width: 18,
+                                      height: 18,
+                                      child: CircularProgressIndicator(
+                                        strokeWidth: 2,
+                                        color: Colors.white,
+                                      ),
+                                    )
+                                  : const Icon(Icons.mark_email_read_outlined),
+                              label: Text(
+                                _codeRequested
+                                    ? 'Send a new code'
+                                    : 'Send reset code',
                               ),
-                            )
-                          : const Icon(Icons.check_circle_outline),
-                      label: const Text('Reset Password'),
-                      style: ElevatedButton.styleFrom(
-                        backgroundColor: Colors.green,
-                        foregroundColor: Colors.white,
-                        padding: const EdgeInsets.symmetric(vertical: 14),
+                            ),
+                          ),
+                          if (_message != null) ...[
+                            const SizedBox(height: 14),
+                            Container(
+                              padding: const EdgeInsets.all(13),
+                              decoration: BoxDecoration(
+                                color: AppColors.surfaceMuted,
+                                borderRadius: BorderRadius.circular(14),
+                              ),
+                              child: Text(
+                                _message!,
+                                style: const TextStyle(
+                                  color: AppColors.ink,
+                                  height: 1.4,
+                                ),
+                              ),
+                            ),
+                          ],
+                          if (_devResetCode != null) ...[
+                            const SizedBox(height: 12),
+                            Container(
+                              padding: const EdgeInsets.all(13),
+                              decoration: BoxDecoration(
+                                color: const Color(0xFFFFF7E6),
+                                borderRadius: BorderRadius.circular(14),
+                                border: Border.all(
+                                  color: const Color(0xFFFFC857),
+                                ),
+                              ),
+                              child: Text(
+                                'Development reset code: $_devResetCode',
+                                style: const TextStyle(
+                                  color: Color(0xFF8A5A00),
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                            ),
+                          ],
+                          if (_codeRequested) ...[
+                            const Padding(
+                              padding: EdgeInsets.symmetric(vertical: 20),
+                              child: Divider(),
+                            ),
+                            Text(
+                              'Create a new password',
+                              style: Theme.of(context).textTheme.titleMedium,
+                            ),
+                            const SizedBox(height: 14),
+                            TextField(
+                              controller: _resetCodeController,
+                              keyboardType: TextInputType.number,
+                              textInputAction: TextInputAction.next,
+                              enabled: !_isLoading,
+                              maxLength: 8,
+                              decoration: const InputDecoration(
+                                labelText: 'Reset code',
+                                prefixIcon: Icon(Icons.pin_outlined),
+                                counterText: '',
+                              ),
+                            ),
+                            const SizedBox(height: 12),
+                            TextField(
+                              controller: _newPasswordController,
+                              obscureText: true,
+                              textInputAction: TextInputAction.next,
+                              autofillHints: const [AutofillHints.newPassword],
+                              enabled: !_isLoading,
+                              decoration: const InputDecoration(
+                                labelText: 'New password',
+                                prefixIcon: Icon(Icons.lock_outline_rounded),
+                              ),
+                            ),
+                            const SizedBox(height: 12),
+                            TextField(
+                              controller: _confirmPasswordController,
+                              obscureText: true,
+                              textInputAction: TextInputAction.done,
+                              enabled: !_isLoading,
+                              decoration: const InputDecoration(
+                                labelText: 'Confirm new password',
+                                prefixIcon: Icon(Icons.lock_reset_outlined),
+                              ),
+                              onSubmitted: (_) {
+                                if (!_isLoading) _resetPassword();
+                              },
+                            ),
+                            const SizedBox(height: 18),
+                            SizedBox(
+                              height: 50,
+                              child: FilledButton.icon(
+                                onPressed: _isLoading ? null : _resetPassword,
+                                icon: _isLoading
+                                    ? const SizedBox(
+                                        width: 18,
+                                        height: 18,
+                                        child: CircularProgressIndicator(
+                                          strokeWidth: 2,
+                                          color: Colors.white,
+                                        ),
+                                      )
+                                    : const Icon(Icons.check_rounded),
+                                label: const Text('Update password'),
+                              ),
+                            ),
+                          ],
+                        ],
                       ),
                     ),
                   ),
                 ],
-              ],
+              ),
             ),
           ),
         ),

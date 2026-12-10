@@ -8,6 +8,8 @@ import 'package:provider/provider.dart';
 
 import '../../config/api_config.dart';
 import '../../providers/auth_provider.dart';
+import '../../services/data_sync_service.dart';
+import '../../theme/app_theme.dart';
 
 class NotificationScreen extends StatefulWidget {
   const NotificationScreen({super.key});
@@ -16,12 +18,18 @@ class NotificationScreen extends StatefulWidget {
   State<NotificationScreen> createState() => _NotificationScreenState();
 }
 
-class _NotificationScreenState extends State<NotificationScreen> {
+class _NotificationScreenState extends State<NotificationScreen>
+    with DataSyncAware<NotificationScreen> {
   bool _isLoading = true;
 
   String? _errorMessage;
 
   List<Map<String, dynamic>> _notifications = [];
+
+  @override
+  void onDataSync() {
+    if (!_isLoading) _loadNotifications();
+  }
 
   @override
   void initState() {
@@ -178,7 +186,7 @@ class _NotificationScreenState extends State<NotificationScreen> {
         return Colors.orange;
 
       case 'Payment':
-        return Colors.blue;
+        return AppColors.cerulean;
 
       case 'Enrollment':
         return Colors.teal;
@@ -213,17 +221,10 @@ class _NotificationScreenState extends State<NotificationScreen> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      extendBodyBehindAppBar: true,
-
-      backgroundColor: Colors.transparent,
+      backgroundColor: AppColors.canvas,
 
       appBar: AppBar(
         title: const Text('Notifications'),
-
-        backgroundColor: Colors.transparent,
-
-        elevation: 0,
-
         automaticallyImplyLeading: false,
 
         actions: [
@@ -235,201 +236,165 @@ class _NotificationScreenState extends State<NotificationScreen> {
         ],
       ),
 
-      body: Container(
-        width: double.infinity,
+      body: RefreshIndicator(
+        onRefresh: _loadNotifications,
+        child: ListView(
+          padding: const EdgeInsets.fromLTRB(16, 16, 16, 24),
+          children: [
+            if (_isLoading)
+              const Center(
+                child: Padding(
+                  padding: EdgeInsets.all(24),
 
-        height: double.infinity,
+                  child: CircularProgressIndicator(),
+                ),
+              )
+            else if (_errorMessage != null)
+              Card(
+                child: Padding(
+                  padding: const EdgeInsets.all(20),
 
-        decoration: const BoxDecoration(
-          gradient: LinearGradient(
-            begin: Alignment.topCenter,
+                  child: Text(
+                    _errorMessage!,
 
-            end: Alignment.bottomCenter,
+                    style: const TextStyle(color: Colors.red),
+                  ),
+                ),
+              )
+            else if (_notifications.isEmpty)
+              Card(
+                child: Padding(
+                  padding: const EdgeInsets.all(20),
 
-            colors: [Color(0xFF3F7ED8), Color(0xFF8EC7FF), Color(0xFFD6ECFF)],
-          ),
-        ),
+                  child: Column(
+                    children: const [
+                      Icon(
+                        Icons.notifications_off,
 
-        child: SafeArea(
-          top: false,
+                        size: 48,
 
-          child: RefreshIndicator(
-            onRefresh: _loadNotifications,
-
-            child: ListView(
-              padding: EdgeInsets.fromLTRB(
-                16.0,
-
-                MediaQuery.of(context).padding.top + kToolbarHeight + 24.0,
-
-                16.0,
-
-                24.0,
-              ),
-
-              children: [
-                if (_isLoading)
-                  const Center(
-                    child: Padding(
-                      padding: EdgeInsets.all(24),
-
-                      child: CircularProgressIndicator(),
-                    ),
-                  )
-                else if (_errorMessage != null)
-                  Card(
-                    child: Padding(
-                      padding: const EdgeInsets.all(20),
-
-                      child: Text(
-                        _errorMessage!,
-
-                        style: const TextStyle(color: Colors.red),
+                        color: Colors.grey,
                       ),
-                    ),
-                  )
-                else if (_notifications.isEmpty)
-                  Card(
+
+                      SizedBox(height: 12),
+
+                      Text(
+                        'No notifications yet.',
+
+                        style: TextStyle(
+                          fontSize: 18,
+
+                          fontWeight: FontWeight.bold,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              )
+            else
+              ..._notifications.map((notification) {
+                final type =
+                    notification['notificationType']?.toString() ?? 'General';
+
+                final isRead = notification['isRead'] == true;
+
+                return Card(
+                  margin: const EdgeInsets.only(bottom: 12),
+
+                  elevation: isRead ? 2 : 6,
+
+                  child: InkWell(
+                    borderRadius: BorderRadius.circular(12),
+
+                    onTap: () {
+                      _markAsRead(notification['id'].toString());
+                    },
+
                     child: Padding(
-                      padding: const EdgeInsets.all(20),
+                      padding: const EdgeInsets.all(16),
 
-                      child: Column(
-                        children: const [
-                          Icon(
-                            Icons.notifications_off,
+                      child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
 
-                            size: 48,
+                        children: [
+                          CircleAvatar(
+                            backgroundColor: _typeColor(type),
 
-                            color: Colors.grey,
+                            child: Icon(_typeIcon(type), color: Colors.white),
                           ),
 
-                          SizedBox(height: 12),
+                          const SizedBox(width: 12),
 
-                          Text(
-                            'No notifications yet.',
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
 
-                            style: TextStyle(
-                              fontSize: 18,
+                              children: [
+                                Row(
+                                  children: [
+                                    Expanded(
+                                      child: Text(
+                                        notification['title']?.toString() ??
+                                            '-',
 
-                              fontWeight: FontWeight.bold,
+                                        style: TextStyle(
+                                          fontSize: 16,
+
+                                          fontWeight: isRead
+                                              ? FontWeight.w600
+                                              : FontWeight.bold,
+                                        ),
+                                      ),
+                                    ),
+
+                                    if (!isRead)
+                                      Container(
+                                        width: 10,
+
+                                        height: 10,
+
+                                        decoration: const BoxDecoration(
+                                          color: Colors.red,
+
+                                          shape: BoxShape.circle,
+                                        ),
+                                      ),
+                                  ],
+                                ),
+
+                                const SizedBox(height: 6),
+
+                                Text(
+                                  notification['message']?.toString() ?? '-',
+
+                                  style: const TextStyle(
+                                    fontSize: 14,
+
+                                    height: 1.4,
+                                  ),
+                                ),
+
+                                const SizedBox(height: 8),
+
+                                Text(
+                                  _formatDate(notification['createdAt']),
+
+                                  style: TextStyle(
+                                    fontSize: 12,
+
+                                    color: Colors.grey[600],
+                                  ),
+                                ),
+                              ],
                             ),
                           ),
                         ],
                       ),
                     ),
-                  )
-                else
-                  ..._notifications.map((notification) {
-                    final type =
-                        notification['notificationType']?.toString() ??
-                        'General';
-
-                    final isRead = notification['isRead'] == true;
-
-                    return Card(
-                      margin: const EdgeInsets.only(bottom: 12),
-
-                      elevation: isRead ? 2 : 6,
-
-                      child: InkWell(
-                        borderRadius: BorderRadius.circular(12),
-
-                        onTap: () {
-                          _markAsRead(notification['id'].toString());
-                        },
-
-                        child: Padding(
-                          padding: const EdgeInsets.all(16),
-
-                          child: Row(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-
-                            children: [
-                              CircleAvatar(
-                                backgroundColor: _typeColor(type),
-
-                                child: Icon(
-                                  _typeIcon(type),
-
-                                  color: Colors.white,
-                                ),
-                              ),
-
-                              const SizedBox(width: 12),
-
-                              Expanded(
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-
-                                  children: [
-                                    Row(
-                                      children: [
-                                        Expanded(
-                                          child: Text(
-                                            notification['title']?.toString() ??
-                                                '-',
-
-                                            style: TextStyle(
-                                              fontSize: 16,
-
-                                              fontWeight: isRead
-                                                  ? FontWeight.w600
-                                                  : FontWeight.bold,
-                                            ),
-                                          ),
-                                        ),
-
-                                        if (!isRead)
-                                          Container(
-                                            width: 10,
-
-                                            height: 10,
-
-                                            decoration: const BoxDecoration(
-                                              color: Colors.red,
-
-                                              shape: BoxShape.circle,
-                                            ),
-                                          ),
-                                      ],
-                                    ),
-
-                                    const SizedBox(height: 6),
-
-                                    Text(
-                                      notification['message']?.toString() ??
-                                          '-',
-
-                                      style: const TextStyle(
-                                        fontSize: 14,
-
-                                        height: 1.4,
-                                      ),
-                                    ),
-
-                                    const SizedBox(height: 8),
-
-                                    Text(
-                                      _formatDate(notification['createdAt']),
-
-                                      style: TextStyle(
-                                        fontSize: 12,
-
-                                        color: Colors.grey[600],
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ),
-                    );
-                  }),
-              ],
-            ),
-          ),
+                  ),
+                );
+              }),
+          ],
         ),
       ),
     );

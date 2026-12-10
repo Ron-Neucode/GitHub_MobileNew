@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../../providers/auth_provider.dart';
+import '../../services/data_sync_service.dart';
 import '../../services/portal_service.dart';
 
 class PaymentReceiptScreen extends StatefulWidget {
@@ -12,12 +13,18 @@ class PaymentReceiptScreen extends StatefulWidget {
   State<PaymentReceiptScreen> createState() => _PaymentReceiptScreenState();
 }
 
-class _PaymentReceiptScreenState extends State<PaymentReceiptScreen> {
+class _PaymentReceiptScreenState extends State<PaymentReceiptScreen>
+    with DataSyncAware<PaymentReceiptScreen> {
   bool _isLoading = true;
   String? _errorMessage;
   Set<String> _uploading = {};
   List<Map<String, dynamic>> _applications = [];
   List<Map<String, dynamic>> _paymentRequests = [];
+
+  @override
+  void onDataSync() {
+    if (!_isLoading && _uploading.isEmpty) _load();
+  }
 
   @override
   void initState() {
@@ -100,10 +107,9 @@ class _PaymentReceiptScreenState extends State<PaymentReceiptScreen> {
     final picked = await FilePicker.pickFiles(
       type: FileType.custom,
       allowedExtensions: const ['jpg', 'jpeg', 'png', 'pdf'],
-      withData: true,
     );
-    if (picked == null || picked.files.isEmpty) return;
-    final file = picked.files.single;
+    if (picked.isEmpty) return;
+    final file = picked.first;
 
     setState(() => _uploading = {..._uploading, applicationId});
     try {
